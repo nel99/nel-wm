@@ -101,6 +101,8 @@ struct rcxml {
 	int nel_blur_passes;
 	int nel_blur_radius;
 	float nel_blur_saturation;
+	/* Nel WM: <nel><animations>full|reduced|off</animations> (2/1/0) */
+	int nel_anim;
 	struct font font_activewindow;
 	struct font font_inactivewindow;
 	struct font font_menuheader;

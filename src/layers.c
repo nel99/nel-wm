@@ -20,6 +20,7 @@
 #include "layers.h"
 #include "labwc.h"
 #include "nel-effects.h"
+#include "nel-anim.h"
 #include "node.h"
 
 #define LAB_LAYERSHELL_VERSION 4
@@ -262,6 +263,7 @@ handle_surface_commit(struct wl_listener *listener, void *data)
 
 	/* Nel WM: blur */
 	nel_blur_layer_commit(output, layer->scene_layer_surface);
+	nel_anim_layer_commit(layer->scene_layer_surface);
 
 	/* Process layer change */
 	if (committed & WLR_LAYER_SURFACE_V1_STATE_LAYER) {
@@ -330,6 +332,8 @@ handle_unmap(struct wl_listener *listener, void *data)
 	struct lab_layer_surface *layer = wl_container_of(listener, layer, unmap);
 	struct wlr_layer_surface_v1 *layer_surface =
 		layer->scene_layer_surface->layer_surface;
+	/* Nel WM: el panel de áreas vuelve a la isla */
+	nel_anim_layer_unmap(layer->scene_layer_surface);
 	if (layer_surface->output) {
 		output_update_usable_area(layer_surface->output->data);
 	}
@@ -352,6 +356,8 @@ handle_map(struct wl_listener *listener, void *data)
 	if (wlr_output) {
 		output_update_usable_area(wlr_output->data);
 	}
+	/* Nel WM: el panel de áreas crece desde la isla */
+	nel_anim_layer_map(layer->scene_layer_surface);
 
 	/*
 	 * Since moving to the wlroots scene-graph API, there is no need to

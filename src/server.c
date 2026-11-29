@@ -40,6 +40,8 @@
 #include "input/keyboard.h"
 #include <scenefx/render/fx_renderer/fx_renderer.h>
 #include "labwc.h"
+#include "nel-areas.h"
+#include "nel-anim.h"
 #include "nel-effects.h"
 #include "layers.h"
 #include "magnifier.h"
@@ -588,6 +590,8 @@ server_init(struct server *server)
 
 	/* Nel WM: blur (parámetros + apagado automático por batería/GPU) */
 	nel_blur_init(server);
+	/* Nel WM: animaciones */
+	nel_anim_init(server);
 
 	workspaces_init(server);
 
@@ -744,11 +748,15 @@ server_start(struct server *server)
 	} else {
 		wlr_log(WLR_DEBUG, "WAYLAND_DISPLAY=%s", socket);
 	}
+
+	/* Nel WM: canal local de áreas de trabajo (necesita WAYLAND_DISPLAY) */
+	nel_areas_init(server);
 }
 
 void
 server_finish(struct server *server)
 {
+	nel_areas_fin();
 #if HAVE_XWAYLAND
 	xwayland_server_finish(server);
 #endif

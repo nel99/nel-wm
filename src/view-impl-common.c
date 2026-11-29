@@ -5,6 +5,8 @@
 #include "common/list.h"
 #include "foreign-toplevel.h"
 #include "labwc.h"
+#include "nel-areas.h"
+#include "nel-anim.h"
 #include "view.h"
 #include "view-impl-common.h"
 #include "window-rules.h"
@@ -54,6 +56,10 @@ view_impl_map(struct view *view)
 	 */
 	desktop_update_top_layer_visibility(view->server);
 
+	/* Nel WM: animación de abrir / restaurar */
+	nel_anim_view_map(view);
+	nel_areas_cambio(view->server);
+
 	wlr_log(WLR_DEBUG, "[map] identifier=%s, title=%s",
 		view_get_string_prop(view, "app_id"),
 		view_get_string_prop(view, "title"));
@@ -63,6 +69,9 @@ void
 view_impl_unmap(struct view *view)
 {
 	struct server *server = view->server;
+	/* Nel WM: animación de cerrar / minimizar */
+	nel_anim_view_unmap(view);
+	nel_areas_cambio(server);
 	if (view == server->active_view) {
 		desktop_focus_topmost_view(server);
 	}

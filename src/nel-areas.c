@@ -1,0 +1,191 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/*
+ * Nel WM: canal local de áreas de trabajo.
+ *
+ * Estado:  $XDG_RUNTIME_DIR/nel/areas-$WAYLAND_DISPLAY.json
+ *          {"actual": 1, "total": 4, "nombres": ["Área 1", …], "ventanas": [3, 0, 1, 0]}
+ *          (actual empieza en 1; ventanas = mapeadas + minimizadas de cada área)
+ * Órdenes: $XDG_RUNTIME_DIR/nel/nel-wm-$WAYLAND_DISPLAY.fifo, una por línea:
+ *          «area N» (1…total) → cambia a esa área (con la animación de deslizamiento)
+ * Ambos en el directorio de ejecución del usuario (0700): solo accesibles para él.
+ */
+#define _POSIX_C_SOURCE 200809L
+#include <errno.h>
+#include <fcntl.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#include <wlr/util/log.h>
+#include "labwc.h"
+#include "nel-areas.h"
+#include "view.h"
+#include "workspaces.h"
+
+static char ruta_estado[512];
+static char ruta_fifo[512];
+static int fifo_fd = -1;
+static struct wl_event_source *fifo_src;
+static struct wl_event_source *idle_src;
+static char linea[256];
+static size_t linea_len;
+
+static void
+escribir_json_texto(FILE *f, const char *s)
+{
+	fputc('"', f);
+	for (; s && *s; s++) {
+		if (*s == '"' || *s == '\\') {
+			fputc('\\', f);
+		}
+		if ((unsigned char)*s >= 0x20) {
+			fputc(*s, f);
+		}
+	}
+	fputc('"', f);
+}
+
+static void
+publicar(void *data)
+{
+	struct server *server = data;
+	idle_src = NULL;
+	if (!ruta_estado[0]) {
+		return;
+	}
+	char tmp[600];
+	snprintf(tmp, sizeof(tmp), "%s.tmp", ruta_estado);
+	FILE *f = fopen(tmp, "w");
+	if (!f) {
+		return;
+	}
+	int total = 0, actual = 0;
+	struct workspace *ws;
+	wl_list_for_each(ws, &server->workspaces.all, link) {
+		total++;
+		if (ws == server->workspaces.current) {
+			actual = total;
+		}
+	}
+	fprintf(f, "{\"actual\": %d, \"total\": %d, \"nombres\": [", actual, total);
+	int i = 0;
+	wl_list_for_each(ws, &server->workspaces.all, link) {
+		fputs(i++ ? ", " : "", f);
+		escribir_json_texto(f, ws->name);
+	}
+	fputs("], \"ventanas\": [", f);
+	i = 0;
+	wl_list_for_each(ws, &server->workspaces.all, link) {
+		int n = 0;
+		struct view *view;
+		wl_list_for_each(view, &server->views, link) {
+			if (view->workspace == ws && (view->mapped || view->minimized)
+					&& !view->visible_on_all_workspaces) {
+				n++;
+			}
+		}
+		fprintf(f, "%s%d", i++ ? ", " : "", n);
+	}
+	fputs("]}\n", f);
+	fclose(f);
+	rename(tmp, ruta_estado);
+}
+
+void
+nel_areas_cambio(struct server *server)
+{
+	if (!idle_src && ruta_estado[0]) {
+		idle_src = wl_event_loop_add_idle(server->wl_event_loop, publicar, server);
+	}
+}
+
+static void
+orden(struct server *server, const char *s)
+{
+	int n;
+	if (sscanf(s, "area %d", &n) == 1) {
+		int i = 0;
+		struct workspace *ws;
+		wl_list_for_each(ws, &server->workspaces.all, link) {
+			if (++i == n) {
+				workspaces_switch_to(ws, /* update_focus */ true);
+				nel_areas_cambio(server);
+				return;
+			}
+		}
+		wlr_log(WLR_INFO, "nel-areas: no existe el área %d", n);
+	} else if (!strncmp(s, "publicar", 8)) {
+		nel_areas_cambio(server);
+	}
+}
+
+static int
+leer_fifo(int fd, uint32_t mask, void *data)
+{
+	struct server *server = data;
+	(void)mask;
+	char buf[128];
+	ssize_t r;
+	while ((r = read(fd, buf, sizeof(buf))) > 0) {
+		for (ssize_t i = 0; i < r; i++) {
+			if (buf[i] == '\n' || linea_len >= sizeof(linea) - 1) {
+				linea[linea_len] = '\0';
+				if (linea_len) {
+					orden(server, linea);
+				}
+				linea_len = 0;
+			} else {
+				linea[linea_len++] = buf[i];
+			}
+		}
+	}
+	return 0;
+}
+
+void
+nel_areas_init(struct server *server)
+{
+	const char *run = getenv("XDG_RUNTIME_DIR");
+	const char *wd = getenv("WAYLAND_DISPLAY");
+	if (!run || !wd) {
+		return;
+	}
+	char dir[400];
+	snprintf(dir, sizeof(dir), "%s/nel", run);
+	mkdir(dir, 0700);
+	snprintf(ruta_estado, sizeof(ruta_estado), "%s/areas-%s.json", dir, wd);
+	snprintf(ruta_fifo, sizeof(ruta_fifo), "%s/nel-wm-%s.fifo", dir, wd);
+	unlink(ruta_fifo);
+	if (mkfifo(ruta_fifo, 0600) < 0) {
+		wlr_log_errno(WLR_ERROR, "nel-areas: no se pudo crear %s", ruta_fifo);
+	} else {
+		/* O_RDWR: siempre hay un escritor abierto, así read() nunca da EOF en bucle */
+		fifo_fd = open(ruta_fifo, O_RDWR | O_NONBLOCK | O_CLOEXEC);
+		if (fifo_fd >= 0) {
+			fifo_src = wl_event_loop_add_fd(server->wl_event_loop, fifo_fd,
+				WL_EVENT_READABLE, leer_fifo, server);
+		}
+	}
+	nel_areas_cambio(server);
+	wlr_log(WLR_INFO, "nel-areas: estado en %s, órdenes en %s", ruta_estado, ruta_fifo);
+}
+
+void
+nel_areas_fin(void)
+{
+	if (fifo_src) {
+		wl_event_source_remove(fifo_src);
+		fifo_src = NULL;
+	}
+	if (fifo_fd >= 0) {
+		close(fifo_fd);
+		fifo_fd = -1;
+	}
+	if (ruta_fifo[0]) {
+		unlink(ruta_fifo);
+	}
+	if (ruta_estado[0]) {
+		unlink(ruta_estado);
+	}
+}

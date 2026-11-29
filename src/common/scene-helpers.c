@@ -11,6 +11,7 @@
 #include "magnifier.h"
 #include "output-state.h"
 #include "nel-stats.h"
+#include "nel-anim.h"
 
 struct wlr_surface *
 lab_wlr_surface_from_node(struct wlr_scene_node *node)
@@ -123,6 +124,7 @@ lab_wlr_scene_output_commit(struct wlr_scene_output *scene_output,
 	bool committed = wlr_output_commit_state(wlr_output, state);
 	if (committed && state->buffer) {
 		nel_stats_frame(wlr_output->name, nel_stats_now_ns() - nel_t0);
+		nel_anim_frame();
 	}
 	/*
 	 * Handle case where the output state test for tearing succeeded,

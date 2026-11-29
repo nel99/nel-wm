@@ -22,6 +22,8 @@
 #include "snap-constraints.h"
 #include "snap.h"
 #include "ssd.h"
+#include "nel-areas.h"
+#include "nel-anim.h"
 #include "view.h"
 #include "window-rules.h"
 #include "wlr/util/log.h"
@@ -771,11 +773,14 @@ _minimize(struct view *view, bool minimized)
 	view->minimized = minimized;
 	wl_signal_emit_mutable(&view->events.minimized, NULL);
 
+	/* Nel WM: que la animación sepa que es minimizar/restaurar y no cerrar/abrir */
+	nel_anim_pista = minimized ? NEL_PISTA_MINIMIZAR : NEL_PISTA_RESTAURAR;
 	if (minimized) {
 		view->impl->unmap(view, /* client_request */ false);
 	} else {
 		view->impl->map(view);
 	}
+	nel_anim_pista = NEL_PISTA_NINGUNA;
 }
 
 static void
@@ -1431,6 +1436,8 @@ view_maximize(struct view *view, enum view_axis axis,
 	}
 
 	view_set_shade(view, false);
+	/* Nel WM: caja visible antes de maximizar/restaurar, para animar */
+	struct wlr_box nel_antes = nel_anim_caja_visible(view, view->current);
 
 	if (axis != VIEW_AXIS_NONE) {
 		/*
@@ -1462,6 +1469,7 @@ view_maximize(struct view *view, enum view_axis axis,
 	} else {
 		view_apply_special_geometry(view);
 	}
+	nel_anim_view_maximize(view, nel_antes);
 }
 
 void
@@ -1607,6 +1615,7 @@ view_move_to_workspace(struct view *view, struct workspace *workspace)
 		view->workspace = workspace;
 		wlr_scene_node_reparent(&view->scene_tree->node,
 			workspace->tree);
+		nel_areas_cambio(view->server);
 	}
 }
 
@@ -2500,6 +2509,8 @@ view_destroy(struct view *view)
 {
 	assert(view);
 	struct server *server = view->server;
+	nel_anim_view_destroy(view);
+	nel_areas_cambio(server);
 
 	snap_constraints_invalidate(view);
 

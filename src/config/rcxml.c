@@ -1111,6 +1111,16 @@ entry(xmlNode *node, char *nodename, char *content, struct parser_state *state)
 		} else {
 			wlr_log(WLR_ERROR, "<nel><blur mode>: valor no válido «%s» (off|light|full)", content);
 		}
+	} else if (!strcasecmp(nodename, "animations.nel")) {
+		if (!strcasecmp(content, "off") || !strcasecmp(content, "no")) {
+			rc.nel_anim = 0;
+		} else if (!strcasecmp(content, "reduced")) {
+			rc.nel_anim = 1;
+		} else if (!strcasecmp(content, "full")) {
+			rc.nel_anim = 2;
+		} else {
+			wlr_log(WLR_ERROR, "<nel><animations>: valor no válido «%s» (full|reduced|off)", content);
+		}
 	} else if (!strcasecmp(nodename, "passes.blur.nel")) {
 		rc.nel_blur_passes = MAX(0, MIN(atoi(content), 8));
 	} else if (!strcasecmp(nodename, "radius.blur.nel")) {
@@ -1475,6 +1485,7 @@ rcxml_init(void)
 	rc.nel_blur_passes = 2;
 	rc.nel_blur_radius = 5;
 	rc.nel_blur_saturation = 1.15f;
+	rc.nel_anim = 2;
 
 	rc.gap = 0;
 	rc.adaptive_sync = LAB_ADAPTIVE_SYNC_DISABLED;

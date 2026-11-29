@@ -18,6 +18,8 @@
 #include "protocols/cosmic-workspaces.h"
 #include "protocols/ext-workspace.h"
 #include "view.h"
+#include "nel-areas.h"
+#include "nel-anim.h"
 #include "workspaces.h"
 #include "xwayland.h"
 
@@ -341,9 +343,14 @@ workspaces_switch_to(struct workspace *target, bool update_focus)
 		return;
 	}
 
-	/* Disable the old workspace */
-	wlr_scene_node_set_enabled(
-		&server->workspaces.current->tree->node, false);
+	/*
+	 * Disable the old workspace (Nel WM: si hay animación de deslizamiento,
+	 * la animación lo oculta al terminar)
+	 */
+	if (!nel_anim_workspace(server, server->workspaces.current, target)) {
+		wlr_scene_node_set_enabled(
+			&server->workspaces.current->tree->node, false);
+	}
 
 	lab_cosmic_workspace_set_active(
 		server->workspaces.current->cosmic_workspace, false);
@@ -368,6 +375,7 @@ workspaces_switch_to(struct workspace *target, bool update_focus)
 
 	/* Make sure new views will spawn on the new workspace */
 	server->workspaces.current = target;
+	nel_areas_cambio(server);
 
 	/*
 	 * Make sure we are focusing what the user sees. Only refocus if
