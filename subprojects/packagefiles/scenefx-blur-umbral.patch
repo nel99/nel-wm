@@ -1,0 +1,28 @@
+diff --git a/render/fx_renderer/gles2/shaders/tex.frag b/render/fx_renderer/gles2/shaders/tex.frag
+index 08ad3a1..78ebe28 100644
+--- a/render/fx_renderer/gles2/shaders/tex.frag
++++ b/render/fx_renderer/gles2/shaders/tex.frag
+@@ -58,7 +58,8 @@ void main() {
+     );
+ 	gl_FragColor = mix(sample_texture() * alpha, vec4(0.0), corner_alpha);
+ 
+-	if (discard_transparent && gl_FragColor.a == 0.0) {
++	// Nel WM: casi transparente (difuminado de sombras) = sin blur debajo
++	if (discard_transparent && gl_FragColor.a < 0.2) {
+ 		discard;
+ 		return;
+ 	}
+diff --git a/render/fx_renderer/gles3/shaders/tex.frag b/render/fx_renderer/gles3/shaders/tex.frag
+index f8f7edf..ca4fa86 100644
+--- a/render/fx_renderer/gles3/shaders/tex.frag
++++ b/render/fx_renderer/gles3/shaders/tex.frag
+@@ -58,7 +58,8 @@ void main() {
+     );
+ 	fragColor = mix(sample_texture() * alpha, vec4(0.0), corner_alpha);
+ 
+-	if (discard_transparent && fragColor.a == 0.0) {
++	// Nel WM: casi transparente (difuminado de sombras) = sin blur debajo
++	if (discard_transparent && fragColor.a < 0.2) {
+ 		discard;
+ 		return;
+ 	}

@@ -17,6 +17,7 @@
  * <nel><autohideBar>maximized|never</autohideBar>; animaciones con nel_interpolar().
  */
 #define _POSIX_C_SOURCE 200809L
+#include <signal.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
@@ -483,26 +484,33 @@ nel_barra_panel_sobre_barra(struct wlr_scene_layer_surface_v1 *layer, struct wlr
 	return true;
 }
 
-/* Paneles emergentes de Nel y su fichero de pid en $XDG_RUNTIME_DIR/nel */
-static const struct { const char *ns, *pid; } EMERGENTES[] = {
-	{ "nel-launcher", "launcher" }, { "nel-full", "launcher" }, { "nel-agenda", "agenda" },
-	{ "nel-quick", "quick" }, { "nel-wifi", "wifi" }, { "nel-areas", "areas" },
+/*
+ * Paneles emergentes de Nel, su fichero de pid en $XDG_RUNTIME_DIR/nel y la señal al pulsar fuera:
+ * SIGTERM cierra el panel; la isla es permanente y con SIGUSR1 solo se encoge.
+ */
+static const struct { const char *ns, *pid; int senal; } EMERGENTES[] = {
+	{ "nel-launcher", "launcher", SIGTERM }, { "nel-full", "launcher", SIGTERM },
+	{ "nel-agenda", "agenda", SIGTERM }, { "nel-quick", "quick", SIGTERM },
+	{ "nel-wifi", "wifi", SIGTERM }, { "nel-areas", "areas", SIGTERM },
+	{ "nel-isla", "isla", SIGUSR1 },
 };
 
 static const char *
-pid_de(const char *ns)
+pid_de(const char *ns, int *senal)
 {
 	for (size_t i = 0; ns && i < sizeof(EMERGENTES) / sizeof(EMERGENTES[0]); i++) {
 		if (!strcmp(ns, EMERGENTES[i].ns)) {
+			*senal = EMERGENTES[i].senal;
 			return EMERGENTES[i].pid;
 		}
 	}
 	return NULL;
 }
 
-/* Cierra un panel de Nel con SIGTERM al pid de su fichero (si de verdad es nel.py) */
+/* Avisa a un panel de Nel (SIGTERM = cerrar, SIGUSR1 = encoger la isla) por el pid de su fichero,
+ * solo si de verdad es nel.py */
 static void
-cerrar_panel(const char *nombre)
+cerrar_panel(const char *nombre, int senal)
 {
 	const char *run = getenv("XDG_RUNTIME_DIR");
 	if (!run) {
@@ -537,8 +545,10 @@ cerrar_panel(const char *nombre)
 	}
 	cmd[n] = '\0';
 	if (strstr(cmd, "nel.py")) {
-		kill(pid, SIGTERM);
-		wlr_log(WLR_INFO, "nel-paneles: cerrado «%s» (clic fuera)", nombre);
+		kill(pid, senal);
+		if (senal == SIGTERM) {
+			wlr_log(WLR_INFO, "nel-paneles: cerrado «%s» (clic fuera)", nombre);
+		}
 	}
 }
 
@@ -566,10 +576,12 @@ nel_paneles_clic(struct server *server)
 {
 	struct cursor_context ctx = get_cursor_context(server);
 	const char *pulsado = ctx.surface ? ns_de_superficie(ctx.surface) : NULL;
-	/* sobre la barra (o la búsqueda) no se cierra nada: la N sigue funcionando como interruptor */
-	if (pulsado && (!strcmp(pulsado, "waybar") || !strcmp(pulsado, "nel-searchbar"))) {
-		return;
-	}
+	/*
+	 * sobre la barra, la búsqueda o la isla no se cierran los paneles: la N y el icono de áreas
+	 * siguen funcionando como interruptores (la isla sí se encoge si se pulsa fuera de ella)
+	 */
+	bool en_barra = pulsado && (!strcmp(pulsado, "waybar") || !strcmp(pulsado, "nel-searchbar")
+		|| !strcmp(pulsado, "nel-isla"));
 	struct output *output;
 	wl_list_for_each(output, &server->outputs, link) {
 		for (int c = ZWLR_LAYER_SHELL_V1_LAYER_TOP; c <= ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY; c++) {
@@ -580,9 +592,13 @@ nel_paneles_clic(struct server *server)
 					continue;
 				}
 				const char *ns = sup->scene_layer_surface->layer_surface->namespace;
-				const char *pid = pid_de(ns);
-				if (pid && (!pulsado || strcmp(pulsado, ns))) {
-					cerrar_panel(pid);
+				int senal = 0;
+				const char *pid = pid_de(ns, &senal);
+				if (!pid || (pulsado && !strcmp(pulsado, ns))) {
+					continue;
+				}
+				if (senal != SIGTERM || !en_barra) {
+					cerrar_panel(pid, senal);
 				}
 			}
 		}
