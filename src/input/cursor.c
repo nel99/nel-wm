@@ -1026,6 +1026,8 @@ cursor_process_button_press(struct seat *seat, uint32_t button, uint32_t time_ms
 	if (nel_vista_boton(server, button, true)) {
 		return false;
 	}
+	/* Nel WM: pulsar fuera de un panel de Nel (lanzador, agenda…) lo cierra */
+	nel_paneles_clic(server);
 	struct cursor_context ctx = get_cursor_context(server);
 
 	/* Used on next button release to check if it can close menu or select menu item */

@@ -82,11 +82,22 @@ nel_barra_ignora_zona(struct output *output)
 	return output && output->nel_barra.ignora_zona;
 }
 
+/* Panel real de layer-shell (las capas pueden contener otros nodos: no dar nada por hecho) */
+static struct lab_layer_surface *
+capa_de(struct wlr_scene_node *nodo)
+{
+	struct node_descriptor *d = nodo->data;
+	if (!d || d->type != LAB_NODE_DESC_LAYER_SURFACE) {
+		return NULL;
+	}
+	return node_layer_surface_from_node(nodo);
+}
+
 /* Recorre las superficies de la barra (capas superior y overlay) de una salida */
 #define PARA_CADA_BARRA(output, nodo, sup) \
 	for (int _c = ZWLR_LAYER_SHELL_V1_LAYER_TOP; _c <= ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY; _c++) \
 		wl_list_for_each(nodo, &(output)->layer_tree[_c]->children, link) \
-			if (((sup) = node_layer_surface_from_node(nodo)) \
+			if (((sup) = capa_de(nodo)) \
 				&& nel_barra_es_barra((sup)->scene_layer_surface))
 
 /* Altura que hay que bajar la barra para esconderla del todo */
@@ -246,7 +257,7 @@ lanzador_abierto(struct output *output)
 	for (int c = ZWLR_LAYER_SHELL_V1_LAYER_TOP; c <= ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY; c++) {
 		struct wlr_scene_node *nodo;
 		wl_list_for_each(nodo, &output->layer_tree[c]->children, link) {
-			struct lab_layer_surface *sup = node_layer_surface_from_node(nodo);
+			struct lab_layer_surface *sup = capa_de(nodo);
 			if (!sup || !sup->mapped) {
 				continue;
 			}
@@ -424,4 +435,156 @@ nel_barra_init(struct server *server)
 	timer_salida = wl_event_loop_add_timer(server->wl_event_loop, salida_cumplida, NULL);
 	const char *l = getenv("NEL_WM_ANIM_LENTO");
 	lento = (l && atoi(l) > 1) ? atoi(l) : 1;
+}
+
+/* ======================================================================
+ * Paneles de Nel encima de la barra y cierre al pulsar fuera
+ * ====================================================================== */
+#include <signal.h>
+#include <stdio.h>
+#include <wlr/types/wlr_compositor.h>
+#include <wlr/types/wlr_xdg_shell.h>
+#include "input/cursor.h"
+
+/* Espacio que ocupa la barra inferior (su zona reservada + margen) */
+static int
+reserva_barra(struct output *output)
+{
+	int r = 0;
+	struct wlr_scene_node *nodo;
+	struct lab_layer_surface *sup;
+	PARA_CADA_BARRA(output, nodo, sup) {
+		struct wlr_layer_surface_v1 *ls = sup->scene_layer_surface->layer_surface;
+		if (strcmp(ls->namespace, "waybar")) {
+			continue;
+		}
+		int h = ls->current.actual_height + ls->current.margin.bottom;
+		if (h > r) {
+			r = h;
+		}
+	}
+	return r;
+}
+
+bool
+nel_barra_panel_sobre_barra(struct wlr_scene_layer_surface_v1 *layer, struct wlr_box *usable)
+{
+	struct wlr_layer_surface_v1 *ls = layer->layer_surface;
+	struct output *output = ls->output ? ls->output->data : NULL;
+	if (!output || !output->nel_barra.ignora_zona || !ls->namespace
+			|| strncmp(ls->namespace, "nel", 3) || nel_barra_es_barra(layer)) {
+		return false;
+	}
+	uint32_t a = ls->current.anchor;
+	if (!(a & ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM) || (a & ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP)) {
+		return false;	/* solo los anclados abajo (lanzador…), no los de pantalla completa */
+	}
+	usable->height -= reserva_barra(output);
+	return true;
+}
+
+/* Paneles emergentes de Nel y su fichero de pid en $XDG_RUNTIME_DIR/nel */
+static const struct { const char *ns, *pid; } EMERGENTES[] = {
+	{ "nel-launcher", "launcher" }, { "nel-full", "launcher" }, { "nel-agenda", "agenda" },
+	{ "nel-quick", "quick" }, { "nel-wifi", "wifi" }, { "nel-areas", "areas" },
+};
+
+static const char *
+pid_de(const char *ns)
+{
+	for (size_t i = 0; ns && i < sizeof(EMERGENTES) / sizeof(EMERGENTES[0]); i++) {
+		if (!strcmp(ns, EMERGENTES[i].ns)) {
+			return EMERGENTES[i].pid;
+		}
+	}
+	return NULL;
+}
+
+/* Cierra un panel de Nel con SIGTERM al pid de su fichero (si de verdad es nel.py) */
+static void
+cerrar_panel(const char *nombre)
+{
+	const char *run = getenv("XDG_RUNTIME_DIR");
+	if (!run) {
+		return;
+	}
+	char ruta[512], cmd[512];
+	snprintf(ruta, sizeof(ruta), "%s/nel/%s.pid", run, nombre);
+	FILE *f = fopen(ruta, "r");
+	int pid = 0;
+	if (!f) {
+		return;
+	}
+	if (fscanf(f, "%d", &pid) != 1) {
+		pid = 0;
+	}
+	fclose(f);
+	if (pid <= 1) {
+		return;
+	}
+	/* evitar un pid reutilizado por otro programa */
+	snprintf(ruta, sizeof(ruta), "/proc/%d/cmdline", pid);
+	f = fopen(ruta, "r");
+	if (!f) {
+		return;
+	}
+	size_t n = fread(cmd, 1, sizeof(cmd) - 1, f);
+	fclose(f);
+	for (size_t i = 0; i < n; i++) {
+		if (!cmd[i]) {
+			cmd[i] = ' ';
+		}
+	}
+	cmd[n] = '\0';
+	if (strstr(cmd, "nel.py")) {
+		kill(pid, SIGTERM);
+		wlr_log(WLR_INFO, "nel-paneles: cerrado «%s» (clic fuera)", nombre);
+	}
+}
+
+/* Espacio de nombres del panel al que pertenece una superficie (subiendo por los popups) */
+static const char *
+ns_de_superficie(struct wlr_surface *s)
+{
+	for (int i = 0; s && i < 8; i++) {
+		s = wlr_surface_get_root_surface(s);
+		struct wlr_layer_surface_v1 *ls = wlr_layer_surface_v1_try_from_wlr_surface(s);
+		if (ls) {
+			return ls->namespace;
+		}
+		struct wlr_xdg_popup *popup = wlr_xdg_popup_try_from_wlr_surface(s);
+		if (!popup) {
+			return NULL;
+		}
+		s = popup->parent;
+	}
+	return NULL;
+}
+
+void
+nel_paneles_clic(struct server *server)
+{
+	struct cursor_context ctx = get_cursor_context(server);
+	const char *pulsado = ctx.surface ? ns_de_superficie(ctx.surface) : NULL;
+	/* sobre la barra (o la búsqueda) no se cierra nada: la N sigue funcionando como interruptor */
+	if (pulsado && (!strcmp(pulsado, "waybar") || !strcmp(pulsado, "nel-searchbar"))) {
+		return;
+	}
+	struct output *output;
+	wl_list_for_each(output, &server->outputs, link) {
+		for (int c = ZWLR_LAYER_SHELL_V1_LAYER_TOP; c <= ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY; c++) {
+			struct wlr_scene_node *nodo;
+			wl_list_for_each(nodo, &output->layer_tree[c]->children, link) {
+				struct lab_layer_surface *sup = capa_de(nodo);
+				if (!sup || !sup->mapped) {
+					continue;
+				}
+				const char *ns = sup->scene_layer_surface->layer_surface->namespace;
+				const char *pid = pid_de(ns);
+				if (pid && (!pulsado || strcmp(pulsado, ns))) {
+					cerrar_panel(pid);
+				}
+			}
+		}
+	}
 }

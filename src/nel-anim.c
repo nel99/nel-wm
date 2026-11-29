@@ -400,17 +400,30 @@ ocultar(struct anim *a, struct wlr_scene_node *node)
 	wl_signal_add(&node->events.destroy, &a->oculto_destroy);
 }
 
-/* Crea la copia encima del nodo real (mismo nivel en la escena) */
+/*
+ * Crea la copia de «real» como hermana de «encima», justo por encima de él.
+ * Para ventanas, encima = la propia ventana (mismo nivel). Para paneles (capas), encima =
+ * el árbol de su capa: la copia NO puede ir dentro del árbol de la capa, porque labwc y
+ * nel-barra recorren esos árboles dando por hecho que todo son paneles reales.
+ */
+static void
+crear_copia_en(struct anim *a, struct wlr_scene_node *real, struct wlr_scene_node *encima)
+{
+	a->copia = wlr_scene_tree_create(encima->parent);
+	wlr_scene_node_place_above(&a->copia->node, encima);
+	int qx = 0, qy = 0;
+	wlr_scene_node_coords(&encima->parent->node, &qx, &qy);
+	/* las copias usan coordenadas absolutas: compensar la posición del padre */
+	wlr_scene_node_set_position(&a->copia->node, -qx, -qy);
+	int px = 0, py = 0;
+	wlr_scene_node_coords(&real->parent->node, &px, &py);
+	capturar_nodo(a, real, px, py, true);
+}
+
 static void
 crear_copia(struct anim *a, struct wlr_scene_node *real)
 {
-	a->copia = wlr_scene_tree_create(real->parent);
-	wlr_scene_node_place_above(&a->copia->node, real);
-	int px = 0, py = 0;
-	wlr_scene_node_coords(&real->parent->node, &px, &py);
-	/* las copias usan coordenadas absolutas: compensar la posición del padre */
-	wlr_scene_node_set_position(&a->copia->node, -px, -py);
-	capturar_nodo(a, real, px, py, true);
+	crear_copia_en(a, real, real);
 }
 
 /* Termina en seco las animaciones de una ventana (p. ej. si empieza otra) */
@@ -590,7 +603,8 @@ idle_capa(void *data)
 		terminar(a);
 		return;
 	}
-	crear_copia(a, a->oculto);
+	/* fuera del árbol de la capa: encima de él */
+	crear_copia_en(a, a->oculto, &a->oculto->parent->node);
 	if (a->elementos.size == 0) {
 		terminar(a);
 		return;

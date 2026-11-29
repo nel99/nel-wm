@@ -60,6 +60,12 @@ arrange_one_layer(const struct wlr_box *full_area, struct wlr_box *usable_area,
 			wlr_scene_layer_surface_v1_configure(scene, full_area, &copia);
 			continue;
 		}
+		/* Nel WM: paneles de Nel anclados abajo, siempre por encima del hueco de la barra */
+		struct wlr_box sobre = *usable_area;
+		if (!exclusive && nel_barra_panel_sobre_barra(scene, &sobre)) {
+			wlr_scene_layer_surface_v1_configure(scene, full_area, &sobre);
+			continue;
+		}
 		wlr_scene_layer_surface_v1_configure(scene, full_area, usable_area);
 	}
 }

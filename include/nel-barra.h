@@ -19,5 +19,13 @@ bool nel_barra_ignora_zona(struct output *output);
 void nel_barra_tras_colocar(struct output *output);
 /* Movimiento del puntero: borde inferior (250 ms) y salida de la barra (500 ms) */
 void nel_barra_movimiento(struct server *server);
+/*
+ * Con la barra oculta o superpuesta, los paneles de Nel anclados abajo (lanzador…) se
+ * siguen colocando por encima de su hueco: recorta *usable y devuelve true si aplica.
+ */
+struct wlr_box;
+bool nel_barra_panel_sobre_barra(struct wlr_scene_layer_surface_v1 *layer, struct wlr_box *usable);
+/* Pulsación del ratón: cierra los paneles emergentes de Nel si se pulsa fuera de ellos */
+void nel_paneles_clic(struct server *server);
 
 #endif

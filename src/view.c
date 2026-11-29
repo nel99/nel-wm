@@ -1344,6 +1344,8 @@ set_maximized(struct view *view, enum view_axis maximized)
 
 	view->maximized = maximized;
 	wl_signal_emit_mutable(&view->events.maximized, NULL);
+	/* Nel WM: cualquier cambio de maximizado (botón, doble clic, arrastrar…) */
+	nel_barra_cambio(view->server);
 
 	/*
 	 * Ensure that follow-up actions like SnapToEdge / SnapToRegion
