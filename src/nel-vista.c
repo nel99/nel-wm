@@ -11,6 +11,10 @@
  *   - Escape o clic fuera de los recuadros: volver al área actual.
  * Se abre con la orden «vista» del canal de áreas (botón «Ver todas» del panel de la isla)
  * o llevando el puntero a la esquina superior izquierda (150 ms).
+ *
+ * Modo «ventanas» (orden «ventanas», Super+Tab o «Ver ventanas» en la isla): las ventanas del
+ * área actual (también las minimizadas) se encogen y se reparten en una cuadrícula con su título;
+ * pulsar una la pone delante (y la restaura si estaba minimizada); Escape o clic en vacío: volver.
  * Las animaciones usan la misma función nel_interpolar() (200 ms, ease-out).
  */
 #define _POSIX_C_SOURCE 200809L
@@ -44,7 +48,14 @@ struct mini {
 	int area;
 	struct wlr_box real;	/* caja visible a tamaño real */
 	struct wlr_box ahora;	/* caja dibujada ahora */
+	/* modo ventanas */
+	struct wlr_box destino;	/* hueco en la cuadrícula */
+	bool minimizada;
+	struct wlr_scene_rect *marco;
+	struct scaled_font_buffer *titulo;
 };
+
+enum modo { MODO_AREAS, MODO_VENTANAS };
 
 struct baldosa {
 	struct workspace *ws;
@@ -58,6 +69,8 @@ enum fase { CERRADA, ABRIENDO, ABIERTA, CERRANDO };
 static struct {
 	struct server *server;
 	enum fase fase;
+	enum modo modo;
+	int encima;		/* modo ventanas: mini bajo el puntero o -1 */
 	struct wlr_box pantalla;
 	struct wlr_scene_tree *raiz;
 	struct wlr_scene_rect *velo;
@@ -80,7 +93,7 @@ static struct {
 	/* esquina activa */
 	struct wl_event_source *esquina_timer;
 	bool en_esquina;
-} V = { .pulsada = -1 };
+} V = { .pulsada = -1, .encima = -1 };
 
 static float BLANCO[4] = { 1, 1, 1, 1 };
 static float TRANSPARENTE[4] = { 0, 0, 0, 0 };
@@ -139,8 +152,36 @@ static float COL_MARCO[4] = { 0.85f, 0.85f, 0.85f, 0.85f };
 
 /* p: 0 = pantalla normal, 1 = vista abierta (para el área «foco» de la animación) */
 static void
+dibujar_ventanas(float p)
+{
+	color_alfa(V.velo, COL_VELO, p * V.velo_alfa / COL_VELO[3]);
+	int i = 0;
+	struct mini *m;
+	wl_array_for_each(m, &V.minis) {
+		if (m->minimizada) {
+			m->ahora = m->destino;
+			nel_copia_colocar(m->copia, m->ahora, p);
+		} else {
+			m->ahora = mezclar(m->real, m->destino, p);
+			nel_copia_colocar(m->copia, m->ahora, 1.0f);
+		}
+		if (m->titulo && m->titulo->scene_buffer) {
+			wlr_scene_buffer_set_opacity(m->titulo->scene_buffer, p);
+		}
+		if (m->marco) {
+			color_alfa(m->marco, BLANCO, i == V.encima ? p : 0.0f);
+		}
+		i++;
+	}
+}
+
+static void
 dibujar(float p)
 {
+	if (V.modo == MODO_VENTANAS) {
+		dibujar_ventanas(p);
+		return;
+	}
 	color_alfa(V.velo, COL_VELO, p * V.velo_alfa / COL_VELO[3]);
 	for (int i = 0; i < V.n; i++) {
 		color_alfa(V.b[i].fondo, COL_FONDO, p);
@@ -193,6 +234,7 @@ destruir_todo(void)
 	}
 	V.n = 0;
 	V.pulsada = -1;
+	V.encima = -1;
 	V.arrastrando = false;
 	V.fase = CERRADA;
 }
@@ -206,8 +248,9 @@ crear_minis_area(int area)
 	wl_list_for_each(nodo, &ws->tree->children, link) {
 		struct view *view;
 		wl_list_for_each(view, &V.server->views, link) {
-			if (&view->scene_tree->node != nodo || !view->mapped
-					|| view->minimized) {
+			bool con_minimizadas = V.modo == MODO_VENTANAS;
+			if (&view->scene_tree->node != nodo
+					|| (view->minimized ? !con_minimizadas : !view->mapped)) {
 				continue;
 			}
 			struct wlr_box real = nel_anim_caja_visible(view, view->current);
@@ -221,7 +264,8 @@ crear_minis_area(int area)
 				nel_copia_destruir(c);
 				break;
 			}
-			*m = (struct mini){ .view = view, .copia = c, .area = area, .real = real };
+			*m = (struct mini){ .view = view, .copia = c, .area = area, .real = real,
+				.minimizada = view->minimized };
 			break;
 		}
 	}
@@ -279,6 +323,66 @@ maquetar(void)
 	}
 }
 
+/* Modo ventanas: cuadrícula de columnas ≈ √n; cada ventana a escala (nunca mayor que la real),
+ * centrada en su hueco y con el título debajo. La de arriba del todo, la primera. */
+static void
+maquetar_ventanas(void)
+{
+	int n = V.minis.size / sizeof(struct mini);
+	if (n <= 0) {
+		return;
+	}
+	int arriba = 70, abajo = 110, lados = 60, hueco = 36, titulo = 30;
+	struct wlr_box z = { V.pantalla.x + lados, V.pantalla.y + arriba,
+		V.pantalla.width - 2 * lados, V.pantalla.height - arriba - abajo };
+	int cols = 1;
+	while (cols * cols < n) {
+		cols++;
+	}
+	int filas = (n + cols - 1) / cols;
+	int cw = (z.width - (cols - 1) * hueco) / cols;
+	int ch = (z.height - (filas - 1) * hueco) / filas - titulo;
+	struct mini *ms = V.minis.data;
+	for (int k = 0; k < n; k++) {
+		struct mini *m = &ms[n - 1 - k];	/* de arriba abajo en la pila */
+		int f = k / cols, c = k % cols;
+		int en_fila = (f == filas - 1) ? n - f * cols : cols;
+		int x0 = z.x + (z.width - (en_fila * cw + (en_fila - 1) * hueco)) / 2;
+		float s = 1.0f;
+		if (m->real.width > 0 && m->real.height > 0) {
+			float sw = (float)cw / m->real.width, sh = (float)ch / m->real.height;
+			s = sw < sh ? sw : sh;
+			if (s > 1.0f) {
+				s = 1.0f;
+			}
+		}
+		int w = (int)(m->real.width * s), h = (int)(m->real.height * s);
+		int celda_x = x0 + c * (cw + hueco), celda_y = z.y + f * (ch + titulo + hueco);
+		m->destino = (struct wlr_box){ celda_x + (cw - w) / 2, celda_y + (ch - h) / 2, w, h };
+		/* marco blanco (resaltado al pasar el puntero), detrás de la miniatura */
+		int borde = 3;
+		m->marco = wlr_scene_rect_create(V.raiz, w + 2 * borde, h + 2 * borde, TRANSPARENTE);
+		wlr_scene_node_set_position(&m->marco->node, m->destino.x - borde, m->destino.y - borde);
+		wlr_scene_rect_set_corner_radius(m->marco, 12 + borde, CORNER_LOCATION_ALL);
+		wlr_scene_rect_set_clipped_region(m->marco, (struct clipped_region){
+			.corner_radius = 12, .corners = CORNER_LOCATION_ALL,
+			.area = { borde, borde, w, h },
+		});
+		wlr_scene_node_lower_to_bottom(&m->marco->node);
+		wlr_scene_node_place_above(&m->marco->node, &V.velo->node);
+		m->titulo = scaled_font_buffer_create(V.raiz);
+		if (m->titulo) {
+			const char *t = m->view ? view_get_string_prop(m->view, "title") : "";
+			if (!t) {
+				t = "";
+			}
+			scaled_font_buffer_update(m->titulo, t, cw, &rc.font_osd, BLANCO, TRANSPARENTE);
+			wlr_scene_node_set_position(&m->titulo->scene_buffer->node,
+				celda_x + (cw - m->titulo->width) / 2, m->destino.y + h + 10);
+		}
+	}
+}
+
 static int
 tick(void *data)
 {
@@ -304,7 +408,7 @@ tick(void *data)
 			}
 			struct view *enf = V.enfocar;
 			destruir_todo();
-			if (enf && enf->mapped) {
+			if (enf && (enf->mapped || enf->minimized)) {	/* minimizada: desktop_focus_view la restaura */
 				desktop_focus_view(enf, /* raise */ true);
 			}
 			return 0;
@@ -316,12 +420,27 @@ tick(void *data)
 	return 0;
 }
 
+static void abrir(struct server *server, enum modo modo);
+
 void
 nel_vista_abrir(struct server *server)
+{
+	abrir(server, MODO_AREAS);
+}
+
+void
+nel_vista_ventanas(struct server *server)
+{
+	abrir(server, MODO_VENTANAS);
+}
+
+static void
+abrir(struct server *server, enum modo modo)
 {
 	if (V.fase != CERRADA || server->input_mode != LAB_INPUT_STATE_PASSTHROUGH) {
 		return;
 	}
+	V.modo = modo;
 	struct output *out = output_nearest_to_cursor(server);
 	if (!out || !out->wlr_output) {
 		return;
@@ -343,7 +462,7 @@ nel_vista_abrir(struct server *server)
 		}
 		V.b[V.n++].ws = ws;
 	}
-	if (V.n < 2) {
+	if (V.n < 2 && modo == MODO_AREAS) {
 		V.n = 0;
 		return;
 	}
@@ -359,9 +478,18 @@ nel_vista_abrir(struct server *server)
 	} else {
 		V.velo_alfa = 0.88f;
 	}
-	maquetar();
 	wl_array_init(&V.minis);
-	crear_minis();
+	if (modo == MODO_VENTANAS) {
+		crear_minis_area(V.actual);
+		if (V.minis.size == 0) {
+			destruir_todo();	/* sin ventanas en el área: nada que enseñar */
+			return;
+		}
+		maquetar_ventanas();
+	} else {
+		maquetar();
+		crear_minis();
+	}
 	ventanas_reales(false);
 	/* el puntero deja de estar sobre las aplicaciones */
 	wlr_seat_pointer_notify_clear_focus(server->seat.seat);
@@ -376,8 +504,17 @@ nel_vista_abrir(struct server *server)
 	if (V.fase == ABRIENDO) {
 		wl_event_source_timer_update(V.timer, 8);
 	}
-	wlr_log(WLR_INFO, "nel-vista: abierta (%d áreas, %zu ventanas)", V.n,
-		V.minis.size / sizeof(struct mini));
+	if (getenv("NEL_WM_STATS") && modo == MODO_VENTANAS) {
+		struct mini *m;
+		wl_array_for_each(m, &V.minis) {
+			const char *id = m->view ? view_get_string_prop(m->view, "app_id") : NULL;
+			wlr_log(WLR_INFO, "nel-vista: mini %s%s en %d,%d %dx%d", id ? id : "?",
+				m->minimizada ? " (minimizada)" : "", m->destino.x, m->destino.y,
+				m->destino.width, m->destino.height);
+		}
+	}
+	wlr_log(WLR_INFO, "nel-vista: abierta (%s, %d áreas, %zu ventanas)",
+		modo == MODO_VENTANAS ? "ventanas" : "áreas", V.n, V.minis.size / sizeof(struct mini));
 }
 
 static void
@@ -388,6 +525,14 @@ cerrar_hacia(int area, struct view *enfocar)
 	}
 	V.destino = area;
 	V.enfocar = enfocar;
+	if (V.modo == MODO_VENTANAS && enfocar) {
+		struct mini *m;
+		wl_array_for_each(m, &V.minis) {
+			if (m->view == enfocar) {
+				wlr_scene_node_raise_to_top(&nel_copia_arbol(m->copia)->node);
+			}
+		}
+	}
 	/* cambiar ya de área (sin deslizamiento): al desaparecer el velo, todo está en su sitio */
 	if (area != V.actual && area < V.n) {
 		nel_anim_sin_deslizar = true;
@@ -397,7 +542,7 @@ cerrar_hacia(int area, struct view *enfocar)
 	if (rc.nel_anim <= 0) {
 		struct view *enf = V.enfocar;
 		destruir_todo();
-		if (enf && enf->mapped) {
+		if (enf && (enf->mapped || enf->minimized)) {	/* minimizada: desktop_focus_view la restaura */
 			desktop_focus_view(enf, true);
 		}
 		return;
@@ -492,6 +637,14 @@ nel_vista_movimiento(struct server *server)
 		return false;
 	}
 	cursor_set(&server->seat, LAB_CURSOR_DEFAULT);
+	if (V.modo == MODO_VENTANAS) {
+		int e = V.fase == ABIERTA ? mini_en(x, y) : -1;
+		if (e != V.encima) {
+			V.encima = e;
+			dibujar(1.0f);
+		}
+		return true;
+	}
 	if (V.fase != ABIERTA || V.pulsada < 0) {
 		return true;
 	}
@@ -521,6 +674,14 @@ nel_vista_boton(struct server *server, uint32_t boton, bool pulsado)
 		return true;	/* durante las animaciones, o con otros botones: nada */
 	}
 	double x = V.server->seat.cursor->x, y = V.server->seat.cursor->y;
+	if (V.modo == MODO_VENTANAS) {
+		if (!pulsado) {
+			int i = mini_en(x, y);
+			struct view *v = i >= 0 ? ((struct mini *)V.minis.data)[i].view : NULL;
+			cerrar_hacia(V.actual, v);
+		}
+		return true;
+	}
 	if (pulsado) {
 		V.pulsada = mini_en(x, y);
 		V.arrastrando = false;

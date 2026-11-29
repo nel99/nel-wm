@@ -108,6 +108,10 @@ static void
 orden(struct server *server, const char *s)
 {
 	int n;
+	if (!strncmp(s, "ventanas", 8)) {
+		nel_vista_ventanas(server);
+		return;
+	}
 	if (!strncmp(s, "vista", 5)) {
 		nel_vista_abrir(server);
 		return;
