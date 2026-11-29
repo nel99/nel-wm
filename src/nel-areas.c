@@ -22,6 +22,7 @@
 #include "nel-areas.h"
 #include "nel-barra.h"
 #include "nel-vista.h"
+#include "nel-fundido.h"
 #include "view.h"
 #include "workspaces.h"
 
@@ -108,6 +109,10 @@ static void
 orden(struct server *server, const char *s)
 {
 	int n;
+	if (sscanf(s, "fundido %d", &n) == 1) {
+		nel_fundido(server, n);
+		return;
+	}
 	if (!strncmp(s, "ventanas", 8)) {
 		nel_vista_ventanas(server);
 		return;

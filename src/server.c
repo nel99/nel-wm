@@ -43,6 +43,7 @@
 #include "nel-areas.h"
 #include "nel-barra.h"
 #include "nel-vista.h"
+#include "nel-fundido.h"
 #include "nel-anim.h"
 #include "nel-effects.h"
 #include "layers.h"
@@ -597,6 +598,7 @@ server_init(struct server *server)
 	nel_anim_init(server);
 	/* Nel WM: vista de áreas de trabajo */
 	nel_vista_init(server);
+	nel_fundido_init(server);
 	/* Nel WM: barra inferior automática */
 	nel_barra_init(server);
 
