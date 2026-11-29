@@ -21,6 +21,7 @@
 #include "input/tablet.h"
 #include "input/tablet-tool.h"
 #include "input/touch.h"
+#include "nel-vista.h"
 #include "labwc.h"
 #include "layers.h"
 #include "menu/menu.h"
@@ -576,6 +577,10 @@ cursor_get_resize_edges(struct wlr_cursor *cursor, struct cursor_context *ctx)
 bool
 cursor_process_motion(struct server *server, uint32_t time, double *sx, double *sy)
 {
+	/* Nel WM: vista de áreas (arrastre) y esquina activa */
+	if (nel_vista_movimiento(server)) {
+		return false;
+	}
 	/* If the mode is non-passthrough, delegate to those functions. */
 	if (server->input_mode == LAB_INPUT_STATE_MOVE) {
 		process_cursor_move(server, time);
@@ -1014,6 +1019,10 @@ bool
 cursor_process_button_press(struct seat *seat, uint32_t button, uint32_t time_msec)
 {
 	struct server *server = seat->server;
+	/* Nel WM: con la vista de áreas abierta, los clics son suyos */
+	if (nel_vista_boton(server, button, true)) {
+		return false;
+	}
 	struct cursor_context ctx = get_cursor_context(server);
 
 	/* Used on next button release to check if it can close menu or select menu item */
@@ -1093,6 +1102,9 @@ cursor_process_button_release(struct seat *seat, uint32_t button,
 		uint32_t time_msec)
 {
 	struct server *server = seat->server;
+	if (nel_vista_boton(server, button, false)) {
+		return false;
+	}
 	struct cursor_context ctx = get_cursor_context(server);
 	struct wlr_surface *pressed_surface = seat->pressed.surface;
 

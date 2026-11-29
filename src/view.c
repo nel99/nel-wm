@@ -23,6 +23,7 @@
 #include "snap.h"
 #include "ssd.h"
 #include "nel-areas.h"
+#include "nel-vista.h"
 #include "nel-anim.h"
 #include "view.h"
 #include "window-rules.h"
@@ -2510,6 +2511,7 @@ view_destroy(struct view *view)
 	assert(view);
 	struct server *server = view->server;
 	nel_anim_view_destroy(view);
+	nel_vista_view_destroy(view);
 	nel_areas_cambio(server);
 
 	snap_constraints_invalidate(view);

@@ -14,6 +14,7 @@ labwc_sources = files(
   'nel-effects.c',
   'nel-anim.c',
   'nel-areas.c',
+  'nel-vista.c',
   'node.c',
   'osd.c',
   'osd-field.c',

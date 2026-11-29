@@ -20,6 +20,7 @@
 #include <wlr/util/log.h>
 #include "labwc.h"
 #include "nel-areas.h"
+#include "nel-vista.h"
 #include "view.h"
 #include "workspaces.h"
 
@@ -104,7 +105,12 @@ static void
 orden(struct server *server, const char *s)
 {
 	int n;
+	if (!strncmp(s, "vista", 5)) {
+		nel_vista_abrir(server);
+		return;
+	}
 	if (sscanf(s, "area %d", &n) == 1) {
+		nel_vista_cancelar();
 		int i = 0;
 		struct workspace *ws;
 		wl_list_for_each(ws, &server->workspaces.all, link) {

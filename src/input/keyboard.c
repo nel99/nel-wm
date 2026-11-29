@@ -11,6 +11,7 @@
 #include "input/ime.h"
 #include "input/keyboard.h"
 #include "input/key-state.h"
+#include "nel-vista.h"
 #include "labwc.h"
 #include "menu/menu.h"
 #include "osd.h"
@@ -501,6 +502,12 @@ handle_compositor_keybindings(struct keyboard *keyboard,
 	struct wlr_keyboard *wlr_keyboard = keyboard->wlr_keyboard;
 	struct keyinfo keyinfo = get_keyinfo(wlr_keyboard, event->keycode);
 	bool locked = seat->server->session_lock_manager->locked;
+
+	/* Nel WM: con la vista de áreas abierta, el teclado es suyo (Escape la cierra) */
+	if (nel_vista_tecla(server, xkb_state_key_get_one_sym(wlr_keyboard->xkb_state,
+			event->keycode + 8), event->state == WL_KEYBOARD_KEY_STATE_PRESSED)) {
+		return LAB_KEY_HANDLED_TRUE;
+	}
 
 	key_state_set_pressed(event->keycode,
 		event->state == WL_KEYBOARD_KEY_STATE_PRESSED);

@@ -38,6 +38,7 @@
 #include "workspaces.h"
 
 enum nel_anim_pista nel_anim_pista = NEL_PISTA_NINGUNA;
+bool nel_anim_sin_deslizar;
 
 enum tipo {
 	ABRIR, CERRAR, MINIMIZAR, RESTAURAR, MAXIMIZAR, CAPA_ABRIR, CAPA_CERRAR, AREA,
@@ -94,7 +95,7 @@ ahora_ms(void)
 }
 
 /* La función de animación única: ease-out cúbica sobre [0, 1] */
-static float
+float
 nel_interpolar(float t)
 {
 	if (t <= 0.0f) {
@@ -714,7 +715,7 @@ nel_anim_workspace(struct server *server, struct workspace *desde, struct worksp
 			terminar(a);
 		}
 	}
-	if (rc.nel_anim < 2) {
+	if (rc.nel_anim < 2 || nel_anim_sin_deslizar) {
 		return false;
 	}
 	struct output *out = output_nearest_to_cursor(server);
@@ -743,4 +744,60 @@ nel_anim_init(struct server *server)
 	if (l && atoi(l) > 1) {
 		lento = atoi(l);
 	}
+}
+
+/* ---------- copias reutilizables (vista de áreas) ---------- */
+
+struct nel_copia *
+nel_copia_crear(struct wlr_scene_tree *padre, struct wlr_scene_node *real, struct wlr_box base)
+{
+	struct anim *a = znew(*a);
+	wl_array_init(&a->elementos);
+	wl_list_init(&a->link);
+	wl_list_init(&a->oculto_destroy.link);
+	a->copia = wlr_scene_tree_create(padre);
+	/* los elementos usan coordenadas absolutas: compensar la posición del padre */
+	int qx = 0, qy = 0;
+	wlr_scene_node_coords(&padre->node, &qx, &qy);
+	wlr_scene_node_set_position(&a->copia->node, -qx, -qy);
+	int px = 0, py = 0;
+	if (real->parent) {
+		wlr_scene_node_coords(&real->parent->node, &px, &py);
+	}
+	capturar_nodo(a, real, px, py, true);
+	a->base = base;
+	return (struct nel_copia *)a;
+}
+
+bool
+nel_copia_vacia(struct nel_copia *c)
+{
+	return ((struct anim *)c)->elementos.size == 0;
+}
+
+void
+nel_copia_colocar(struct nel_copia *c, struct wlr_box caja, float alfa)
+{
+	struct anim *a = (struct anim *)c;
+	a->desde = a->hacia = caja;
+	a->a_desde = a->a_hacia = alfa;
+	aplicar(a, 1.0f);
+}
+
+struct wlr_scene_tree *
+nel_copia_arbol(struct nel_copia *c)
+{
+	return ((struct anim *)c)->copia;
+}
+
+void
+nel_copia_destruir(struct nel_copia *c)
+{
+	struct anim *a = (struct anim *)c;
+	if (!a) {
+		return;
+	}
+	wlr_scene_node_destroy(&a->copia->node);
+	wl_array_release(&a->elementos);
+	free(a);
 }

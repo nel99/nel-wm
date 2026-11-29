@@ -41,6 +41,7 @@
 #include <scenefx/render/fx_renderer/fx_renderer.h>
 #include "labwc.h"
 #include "nel-areas.h"
+#include "nel-vista.h"
 #include "nel-anim.h"
 #include "nel-effects.h"
 #include "layers.h"
@@ -592,6 +593,8 @@ server_init(struct server *server)
 	nel_blur_init(server);
 	/* Nel WM: animaciones */
 	nel_anim_init(server);
+	/* Nel WM: vista de áreas de trabajo */
+	nel_vista_init(server);
 
 	workspaces_init(server);
 

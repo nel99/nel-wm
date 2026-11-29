@@ -19,6 +19,21 @@ enum nel_anim_pista {
 	NEL_PISTA_RESTAURAR,
 };
 extern enum nel_anim_pista nel_anim_pista;
+/* La vista de áreas cambia de área con su propia animación: no deslizar */
+extern bool nel_anim_sin_deslizar;
+
+/* La función de animación única: ease-out cúbica sobre [0, 1] */
+float nel_interpolar(float t);
+
+/* Copias de ventanas reutilizables (las usa la vista de áreas) */
+struct nel_copia;
+struct wlr_scene_tree;
+struct nel_copia *nel_copia_crear(struct wlr_scene_tree *padre, struct wlr_scene_node *real,
+	struct wlr_box base);
+bool nel_copia_vacia(struct nel_copia *c);
+void nel_copia_colocar(struct nel_copia *c, struct wlr_box caja, float alfa);
+struct wlr_scene_tree *nel_copia_arbol(struct nel_copia *c);
+void nel_copia_destruir(struct nel_copia *c);
 
 void nel_anim_init(struct server *server);
 

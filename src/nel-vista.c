@@ -1,0 +1,610 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/*
+ * Nel WM: vista de áreas de trabajo.
+ *
+ * Cuadrícula 2×2 sobre el fondo desenfocado y oscurecido, con las ventanas de cada área en
+ * miniatura y en su posición real (copias que reutilizan los buffers: foto del momento de
+ * abrir la vista, sin copiar píxeles).
+ *   - Pulsar un recuadro: ir a esa área (el recuadro se acerca hasta llenar la pantalla).
+ *   - Pulsar una ventana: ir a su área y ponerla delante.
+ *   - Arrastrar una ventana a otro recuadro: moverla a esa área (como «Mover a área de trabajo»).
+ *   - Escape o clic fuera de los recuadros: volver al área actual.
+ * Se abre con la orden «vista» del canal de áreas (botón «Ver todas» del panel de la isla)
+ * o llevando el puntero a la esquina superior izquierda (150 ms).
+ * Las animaciones usan la misma función nel_interpolar() (200 ms, ease-out).
+ */
+#define _POSIX_C_SOURCE 200809L
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+#include <linux/input-event-codes.h>
+#include <scenefx/types/wlr_scene.h>
+#include <wlr/types/wlr_cursor.h>
+#include <wlr/types/wlr_output_layout.h>
+#include <wlr/types/wlr_seat.h>
+#include <wlr/util/log.h>
+#include "common/mem.h"
+#include "common/scaled-font-buffer.h"
+#include "config/rcxml.h"
+#include "input/cursor.h"
+#include "labwc.h"
+#include "nel-anim.h"
+#include "nel-areas.h"
+#include "nel-effects.h"
+#include "nel-vista.h"
+#include "view.h"
+#include "workspaces.h"
+
+#define MAX_AREAS 9
+#define DURACION_MS 200
+
+struct mini {
+	struct view *view;
+	struct nel_copia *copia;
+	int area;
+	struct wlr_box real;	/* caja visible a tamaño real */
+	struct wlr_box ahora;	/* caja dibujada ahora */
+};
+
+struct baldosa {
+	struct workspace *ws;
+	struct wlr_box caja;
+	struct wlr_scene_rect *marco, *fondo;
+	struct scaled_font_buffer *nombre;
+};
+
+enum fase { CERRADA, ABRIENDO, ABIERTA, CERRANDO };
+
+static struct {
+	struct server *server;
+	enum fase fase;
+	struct wlr_box pantalla;
+	struct wlr_scene_tree *raiz;
+	struct wlr_scene_rect *velo;
+	float velo_alfa;
+	struct baldosa b[MAX_AREAS];
+	int n;
+	int actual;		/* área actual al abrir */
+	int destino;		/* área a la que se vuelve al cerrar */
+	struct view *enfocar;	/* ventana a poner delante al cerrar */
+	struct wl_array minis;	/* struct mini */
+	struct wl_event_source *timer;
+	int64_t t0;
+	int lento;
+	int fotogramas;
+	/* arrastre */
+	int pulsada;		/* índice de mini pulsada o -1 */
+	bool arrastrando;
+	double px0, py0;
+	struct wlr_box caja0;
+	/* esquina activa */
+	struct wl_event_source *esquina_timer;
+	bool en_esquina;
+} V = { .pulsada = -1 };
+
+static float BLANCO[4] = { 1, 1, 1, 1 };
+static float TRANSPARENTE[4] = { 0, 0, 0, 0 };
+
+static int64_t
+ahora_ms(void)
+{
+	struct timespec ts;
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+	return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
+bool
+nel_vista_activa(void)
+{
+	return V.fase != CERRADA;
+}
+
+static struct wlr_box
+en_baldosa(struct wlr_box real, int area)
+{
+	struct wlr_box t = V.b[area].caja;
+	float s = (float)t.width / (float)V.pantalla.width;
+	return (struct wlr_box){
+		.x = t.x + (int)((real.x - V.pantalla.x) * s),
+		.y = t.y + (int)((real.y - V.pantalla.y) * s),
+		.width = (int)(real.width * s),
+		.height = (int)(real.height * s),
+	};
+}
+
+static struct wlr_box
+mezclar(struct wlr_box a, struct wlr_box b, float p)
+{
+	return (struct wlr_box){
+		.x = a.x + (int)((b.x - a.x) * p),
+		.y = a.y + (int)((b.y - a.y) * p),
+		.width = a.width + (int)((b.width - a.width) * p),
+		.height = a.height + (int)((b.height - a.height) * p),
+	};
+}
+
+static void
+color_alfa(struct wlr_scene_rect *r, float base[4], float alfa)
+{
+	float c[4];
+	for (int i = 0; i < 4; i++) {
+		c[i] = base[i] * alfa;	/* premultiplicado */
+	}
+	wlr_scene_rect_set_color(r, c);
+}
+
+static float COL_VELO[4] = { 0, 0, 0, 0.35f };
+static float COL_FONDO[4] = { 0.10f, 0.10f, 0.10f, 0.10f };
+static float COL_MARCO[4] = { 0.85f, 0.85f, 0.85f, 0.85f };
+
+/* p: 0 = pantalla normal, 1 = vista abierta (para el área «foco» de la animación) */
+static void
+dibujar(float p)
+{
+	color_alfa(V.velo, COL_VELO, p * V.velo_alfa / COL_VELO[3]);
+	for (int i = 0; i < V.n; i++) {
+		color_alfa(V.b[i].fondo, COL_FONDO, p);
+		color_alfa(V.b[i].marco, COL_MARCO, i == V.actual ? p : 0.0f);
+		if (V.b[i].nombre && V.b[i].nombre->scene_buffer) {
+			wlr_scene_buffer_set_opacity(V.b[i].nombre->scene_buffer, p);
+		}
+	}
+	int foco = V.fase == CERRANDO ? V.destino : V.actual;
+	struct mini *m;
+	wl_array_for_each(m, &V.minis) {
+		struct wlr_box enb = en_baldosa(m->real, m->area);
+		if (m->area == foco) {
+			m->ahora = mezclar(m->real, enb, p);
+			nel_copia_colocar(m->copia, m->ahora, 1.0f);
+		} else {
+			m->ahora = enb;
+			nel_copia_colocar(m->copia, m->ahora, p);
+		}
+	}
+}
+
+/* Las ventanas reales se ocultan mientras está la vista (las miniaturas las sustituyen) */
+static void
+ventanas_reales(bool visibles)
+{
+	if (!V.server) {
+		return;
+	}
+	wlr_scene_node_set_enabled(&V.server->view_tree->node, visibles);
+	wlr_scene_node_set_enabled(&V.server->view_tree_always_on_top->node, visibles);
+	wlr_scene_node_set_enabled(&V.server->view_tree_always_on_bottom->node, visibles);
+}
+
+static void
+destruir_todo(void)
+{
+	if (V.fase != CERRADA) {
+		ventanas_reales(true);
+	}
+	struct mini *m;
+	wl_array_for_each(m, &V.minis) {
+		nel_copia_destruir(m->copia);
+	}
+	wl_array_release(&V.minis);
+	wl_array_init(&V.minis);
+	if (V.raiz) {
+		wlr_scene_node_destroy(&V.raiz->node);
+		V.raiz = NULL;
+	}
+	V.n = 0;
+	V.pulsada = -1;
+	V.arrastrando = false;
+	V.fase = CERRADA;
+}
+
+/* Ventanas de un área en orden de apilamiento (de abajo arriba) */
+static void
+crear_minis_area(int area)
+{
+	struct workspace *ws = V.b[area].ws;
+	struct wlr_scene_node *nodo;
+	wl_list_for_each(nodo, &ws->tree->children, link) {
+		struct view *view;
+		wl_list_for_each(view, &V.server->views, link) {
+			if (&view->scene_tree->node != nodo || !view->mapped
+					|| view->minimized) {
+				continue;
+			}
+			struct wlr_box real = nel_anim_caja_visible(view, view->current);
+			struct nel_copia *c = nel_copia_crear(V.raiz, nodo, real);
+			if (nel_copia_vacia(c)) {
+				nel_copia_destruir(c);
+				break;
+			}
+			struct mini *m = wl_array_add(&V.minis, sizeof(*m));
+			if (!m) {
+				nel_copia_destruir(c);
+				break;
+			}
+			*m = (struct mini){ .view = view, .copia = c, .area = area, .real = real };
+			break;
+		}
+	}
+}
+
+static void
+crear_minis(void)
+{
+	for (int i = 0; i < V.n; i++) {
+		crear_minis_area(i);
+	}
+}
+
+static void
+maquetar(void)
+{
+	/* cuadrícula 2×2 (o 2×N/2) con la proporción de la pantalla */
+	int W = V.pantalla.width, H = V.pantalla.height;
+	int cols = 2, filas = (V.n + 1) / 2;
+	int hueco = W / 30, nombre = 34;
+	int tw = (W - (cols + 1) * hueco) / cols;
+	int th = tw * H / W;
+	int alto_total = filas * (th + nombre) + (filas + 1) * hueco;
+	if (alto_total > H) {
+		float k = (float)(H - (filas + 1) * hueco - filas * nombre) / (float)(filas * th);
+		th = (int)(th * k);
+		tw = th * W / H;
+	}
+	int ancho_rejilla = cols * tw + (cols - 1) * hueco;
+	int alto_rejilla = filas * (th + nombre) + (filas - 1) * hueco;
+	int x0 = V.pantalla.x + (W - ancho_rejilla) / 2;
+	int y0 = V.pantalla.y + (H - alto_rejilla) / 2;
+	for (int i = 0; i < V.n; i++) {
+		int c = i % cols, f = i / cols;
+		struct baldosa *b = &V.b[i];
+		b->caja = (struct wlr_box){ x0 + c * (tw + hueco), y0 + f * (th + nombre + hueco), tw, th };
+		int borde = 3;
+		b->marco = wlr_scene_rect_create(V.raiz, tw + 2 * borde, th + 2 * borde, TRANSPARENTE);
+		wlr_scene_node_set_position(&b->marco->node, b->caja.x - borde, b->caja.y - borde);
+		wlr_scene_rect_set_corner_radius(b->marco, 16 + borde, CORNER_LOCATION_ALL);
+		wlr_scene_rect_set_clipped_region(b->marco, (struct clipped_region){
+			.corner_radius = 16, .corners = CORNER_LOCATION_ALL,
+			.area = { borde, borde, tw, th },
+		});
+		b->fondo = wlr_scene_rect_create(V.raiz, tw, th, TRANSPARENTE);
+		wlr_scene_node_set_position(&b->fondo->node, b->caja.x, b->caja.y);
+		wlr_scene_rect_set_corner_radius(b->fondo, 16, CORNER_LOCATION_ALL);
+		b->nombre = scaled_font_buffer_create(V.raiz);
+		if (b->nombre) {
+			const char *txt = b->ws->name ? b->ws->name : "";
+			scaled_font_buffer_update(b->nombre, txt, tw, &rc.font_osd, BLANCO, TRANSPARENTE);
+			wlr_scene_node_set_position(&b->nombre->scene_buffer->node,
+				b->caja.x + (tw - b->nombre->width) / 2, b->caja.y + th + 8);
+		}
+	}
+}
+
+static int
+tick(void *data)
+{
+	(void)data;
+	float lineal = (float)(ahora_ms() - V.t0) / (float)(DURACION_MS * V.lento);
+	float p = nel_interpolar(lineal);
+	if (V.fase == ABRIENDO) {
+		dibujar(p);
+		if (lineal >= 1.0f) {
+			V.fase = ABIERTA;
+			if (getenv("NEL_WM_STATS")) {
+				wlr_log(WLR_INFO, "nel-anim: vista-abrir, %d ms, %d fotogramas",
+					(int)(ahora_ms() - V.t0), V.fotogramas);
+			}
+			return 0;
+		}
+	} else if (V.fase == CERRANDO) {
+		dibujar(1.0f - p);
+		if (lineal >= 1.0f) {
+			if (getenv("NEL_WM_STATS")) {
+				wlr_log(WLR_INFO, "nel-anim: vista-cerrar, %d ms, %d fotogramas",
+					(int)(ahora_ms() - V.t0), V.fotogramas);
+			}
+			struct view *enf = V.enfocar;
+			destruir_todo();
+			if (enf && enf->mapped) {
+				desktop_focus_view(enf, /* raise */ true);
+			}
+			return 0;
+		}
+	} else {
+		return 0;
+	}
+	wl_event_source_timer_update(V.timer, 8);
+	return 0;
+}
+
+void
+nel_vista_abrir(struct server *server)
+{
+	if (V.fase != CERRADA || server->input_mode != LAB_INPUT_STATE_PASSTHROUGH) {
+		return;
+	}
+	struct output *out = output_nearest_to_cursor(server);
+	if (!out || !out->wlr_output) {
+		return;
+	}
+	V.server = server;
+	wlr_output_layout_get_box(server->output_layout, out->wlr_output, &V.pantalla);
+	if (wlr_box_empty(&V.pantalla)) {
+		return;
+	}
+	/* áreas */
+	V.n = 0;
+	struct workspace *ws;
+	wl_list_for_each(ws, &server->workspaces.all, link) {
+		if (V.n >= MAX_AREAS) {
+			break;
+		}
+		if (ws == server->workspaces.current) {
+			V.actual = V.n;
+		}
+		V.b[V.n++].ws = ws;
+	}
+	if (V.n < 2) {
+		V.n = 0;
+		return;
+	}
+	V.raiz = wlr_scene_tree_create(&server->scene->tree);
+	wlr_scene_node_raise_to_top(&V.raiz->node);
+	/* velo: fondo desenfocado (blur cacheado) y oscurecido; sin blur, más opaco */
+	V.velo = wlr_scene_rect_create(V.raiz, V.pantalla.width, V.pantalla.height, TRANSPARENTE);
+	wlr_scene_node_set_position(&V.velo->node, V.pantalla.x, V.pantalla.y);
+	if (nel_blur_mode() > 0) {
+		wlr_scene_rect_set_backdrop_blur(V.velo, true);
+		wlr_scene_rect_set_backdrop_blur_optimized(V.velo, true);
+		V.velo_alfa = COL_VELO[3];
+	} else {
+		V.velo_alfa = 0.88f;
+	}
+	maquetar();
+	wl_array_init(&V.minis);
+	crear_minis();
+	ventanas_reales(false);
+	/* el puntero deja de estar sobre las aplicaciones */
+	wlr_seat_pointer_notify_clear_focus(server->seat.seat);
+	cursor_set(&server->seat, LAB_CURSOR_DEFAULT);
+	V.destino = V.actual;
+	V.enfocar = NULL;
+	V.pulsada = -1;
+	V.fase = rc.nel_anim > 0 ? ABRIENDO : ABIERTA;
+	V.t0 = ahora_ms();
+	V.fotogramas = 0;
+	dibujar(V.fase == ABRIENDO ? 0.0f : 1.0f);
+	if (V.fase == ABRIENDO) {
+		wl_event_source_timer_update(V.timer, 8);
+	}
+	wlr_log(WLR_INFO, "nel-vista: abierta (%d áreas, %zu ventanas)", V.n,
+		V.minis.size / sizeof(struct mini));
+}
+
+static void
+cerrar_hacia(int area, struct view *enfocar)
+{
+	if (V.fase == CERRADA || V.fase == CERRANDO) {
+		return;
+	}
+	V.destino = area;
+	V.enfocar = enfocar;
+	/* cambiar ya de área (sin deslizamiento): al desaparecer el velo, todo está en su sitio */
+	if (area != V.actual && area < V.n) {
+		nel_anim_sin_deslizar = true;
+		workspaces_switch_to(V.b[area].ws, /* update_focus */ true);
+		nel_anim_sin_deslizar = false;
+	}
+	if (rc.nel_anim <= 0) {
+		struct view *enf = V.enfocar;
+		destruir_todo();
+		if (enf && enf->mapped) {
+			desktop_focus_view(enf, true);
+		}
+		return;
+	}
+	V.fase = CERRANDO;
+	V.t0 = ahora_ms();
+	V.fotogramas = 0;
+	wl_event_source_timer_update(V.timer, 8);
+}
+
+void
+nel_vista_cancelar(void)
+{
+	if (V.fase != CERRADA) {
+		destruir_todo();
+	}
+}
+
+/* ---------- entrada ---------- */
+
+static int
+baldosa_en(double x, double y)
+{
+	for (int i = 0; i < V.n; i++) {
+		struct wlr_box *c = &V.b[i].caja;
+		if (x >= c->x && x < c->x + c->width && y >= c->y && y < c->y + c->height) {
+			return i;
+		}
+	}
+	return -1;
+}
+
+static int
+mini_en(double x, double y)
+{
+	int n = V.minis.size / sizeof(struct mini);
+	struct mini *ms = V.minis.data;
+	for (int i = n - 1; i >= 0; i--) {	/* de arriba abajo */
+		struct wlr_box *c = &ms[i].ahora;
+		if (x >= c->x && x < c->x + c->width && y >= c->y && y < c->y + c->height) {
+			return i;
+		}
+	}
+	return -1;
+}
+
+static void
+rehacer_minis(void)
+{
+	struct mini *m;
+	wl_array_for_each(m, &V.minis) {
+		nel_copia_destruir(m->copia);
+	}
+	wl_array_release(&V.minis);
+	wl_array_init(&V.minis);
+	crear_minis();
+	dibujar(1.0f);
+}
+
+static int
+esquina_cumplida(void *data)
+{
+	struct server *server = data;
+	if (V.en_esquina && V.fase == CERRADA) {
+		nel_vista_abrir(server);
+	}
+	return 0;
+}
+
+bool
+nel_vista_movimiento(struct server *server)
+{
+	double x = server->seat.cursor->x, y = server->seat.cursor->y;
+	if (V.fase == CERRADA) {
+		/* esquina activa: arriba a la izquierda de la pantalla, 150 ms */
+		if (server->input_mode != LAB_INPUT_STATE_PASSTHROUGH) {
+			V.en_esquina = false;
+			return false;
+		}
+		struct output *out = output_nearest_to_cursor(server);
+		struct wlr_box b = { 0 };
+		if (out && out->wlr_output) {
+			wlr_output_layout_get_box(server->output_layout, out->wlr_output, &b);
+		}
+		bool dentro = !wlr_box_empty(&b) && x <= b.x + 1 && y <= b.y + 1;
+		if (dentro && !V.en_esquina) {
+			V.en_esquina = true;
+			wl_event_source_timer_update(V.esquina_timer, 150);
+		} else if (!dentro) {
+			V.en_esquina = false;
+		}
+		return false;
+	}
+	cursor_set(&server->seat, LAB_CURSOR_DEFAULT);
+	if (V.fase != ABIERTA || V.pulsada < 0) {
+		return true;
+	}
+	struct mini *m = &((struct mini *)V.minis.data)[V.pulsada];
+	double dx = x - V.px0, dy = y - V.py0;
+	if (!V.arrastrando && dx * dx + dy * dy > 64) {
+		V.arrastrando = true;
+		wlr_scene_node_raise_to_top(&nel_copia_arbol(m->copia)->node);
+	}
+	if (V.arrastrando) {
+		m->ahora = V.caja0;
+		m->ahora.x += (int)dx;
+		m->ahora.y += (int)dy;
+		nel_copia_colocar(m->copia, m->ahora, 0.9f);
+	}
+	return true;
+}
+
+bool
+nel_vista_boton(struct server *server, uint32_t boton, bool pulsado)
+{
+	(void)server;
+	if (V.fase == CERRADA) {
+		return false;
+	}
+	if (V.fase != ABIERTA || boton != BTN_LEFT) {
+		return true;	/* durante las animaciones, o con otros botones: nada */
+	}
+	double x = V.server->seat.cursor->x, y = V.server->seat.cursor->y;
+	if (pulsado) {
+		V.pulsada = mini_en(x, y);
+		V.arrastrando = false;
+		V.px0 = x;
+		V.py0 = y;
+		if (V.pulsada >= 0) {
+			V.caja0 = ((struct mini *)V.minis.data)[V.pulsada].ahora;
+		}
+		return true;
+	}
+	/* soltar */
+	int b = baldosa_en(x, y);
+	if (V.pulsada >= 0) {
+		struct mini *m = &((struct mini *)V.minis.data)[V.pulsada];
+		struct view *view = m->view;
+		int origen = m->area;
+		bool arrastro = V.arrastrando;
+		V.pulsada = -1;
+		V.arrastrando = false;
+		if (arrastro) {
+			if (view && b >= 0 && b != origen) {
+				/* como «Mover a área de trabajo» (SendToDesktop sin seguir) */
+				view_move_to_workspace(view, V.b[b].ws);
+				if (V.server->active_view == view) {
+					desktop_focus_topmost_view(V.server);
+				}
+				nel_areas_cambio(V.server);
+				wlr_log(WLR_INFO, "nel-vista: ventana movida del área %d a la %d",
+					origen + 1, b + 1);
+			}
+			rehacer_minis();	/* recoloca (o devuelve a su sitio) */
+			return true;
+		}
+		/* clic en una ventana: ir a su área y ponerla delante */
+		cerrar_hacia(origen, view);
+		return true;
+	}
+	V.pulsada = -1;
+	cerrar_hacia(b >= 0 ? b : V.actual, NULL);
+	return true;
+}
+
+bool
+nel_vista_tecla(struct server *server, xkb_keysym_t sym, bool pulsado)
+{
+	(void)server;
+	if (V.fase == CERRADA) {
+		return false;
+	}
+	if (pulsado && sym == XKB_KEY_Escape) {
+		cerrar_hacia(V.actual, NULL);
+	}
+	return true;	/* con la vista abierta, el teclado no llega a las aplicaciones */
+}
+
+void
+nel_vista_view_destroy(struct view *view)
+{
+	struct mini *m;
+	wl_array_for_each(m, &V.minis) {
+		if (m->view == view) {
+			m->view = NULL;
+		}
+	}
+	if (V.enfocar == view) {
+		V.enfocar = NULL;
+	}
+}
+
+void
+nel_vista_init(struct server *server)
+{
+	V.server = server;
+	wl_array_init(&V.minis);
+	V.timer = wl_event_loop_add_timer(server->wl_event_loop, tick, NULL);
+	V.esquina_timer = wl_event_loop_add_timer(server->wl_event_loop, esquina_cumplida, server);
+	const char *l = getenv("NEL_WM_ANIM_LENTO");
+	V.lento = (l && atoi(l) > 1) ? atoi(l) : 1;
+}
+
+void
+nel_vista_frame(void)
+{
+	if (V.fase == ABRIENDO || V.fase == CERRANDO) {
+		V.fotogramas++;
+	}
+}
