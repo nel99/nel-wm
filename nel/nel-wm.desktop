@@ -1,0 +1,6 @@
+[Desktop Entry]
+Name=Nel OS (Nel WM)
+Comment=Escritorio Nel con el gestor de ventanas Nel WM
+Exec=env XDG_CONFIG_DIRS=/etc/nel:/etc/xdg nel-wm
+Type=Application
+DesktopNames=Nel;wlroots

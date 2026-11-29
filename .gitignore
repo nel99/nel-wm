@@ -7,3 +7,5 @@
 
 # Qt Creator settings
 *.user
+build-nel/
+build-deb/

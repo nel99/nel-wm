@@ -48,6 +48,7 @@ if git.found()
   endif
 endif
 add_project_arguments('-DLABWC_VERSION=@0@'.format(version), language: 'c')
+add_project_arguments('-DNEL_WM_VERSION="0.1.0"', language: 'c')
 
 wlroots = dependency(
   'wlroots-0.18',
@@ -164,8 +165,10 @@ if dep_cmocka.found()
   subdir('t')
 endif
 
+# Nel WM: el ejecutable se llama nel-wm; el proyecto sigue siendo «labwc» para usar
+# el mismo dominio de traducciones y las mismas rutas de configuración (.../labwc/rc.xml).
 executable(
-  meson.project_name(),
+  'nel-wm',
   labwc_sources,
   include_directories: [labwc_inc],
   dependencies: labwc_deps,

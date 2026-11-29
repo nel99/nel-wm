@@ -1,0 +1,4 @@
+build-essential meson ninja-build pkgconf gettext libwayland-bin
+libwlroots-0.18-dev libwayland-dev wayland-protocols libxkbcommon-dev libdrm-dev
+libxml2-dev libglib2.0-dev libcairo2-dev libpango1.0-dev libinput-dev libpixman-1-dev
+libpng-dev librsvg2-dev libsfdo-dev libxcb1-dev libxcb-icccm4-dev

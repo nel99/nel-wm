@@ -149,7 +149,7 @@ main(int argc, char *argv[])
 			primary_client = optarg;
 			break;
 		case 'v':
-			printf("labwc " LABWC_VERSION "\n");
+			printf("nel-wm " NEL_WM_VERSION " (labwc " LABWC_VERSION ")\n");
 			exit(0);
 		case 'V':
 			verbosity = WLR_INFO;
