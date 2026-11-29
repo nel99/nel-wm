@@ -16,6 +16,7 @@
 #include "input/keyboard.h"
 #include "input/key-state.h"
 #include "labwc.h"
+#include "nel-areas.h"
 #include "view.h"
 
 static void
@@ -527,6 +528,7 @@ focus_change_notify(struct wl_listener *listener, void *data)
 			tablet_pad_enter_surface(seat, surface);
 		}
 		server->active_view = view;
+		nel_areas_cambio(server);	/* Nel: el estilo Flujo enseña la ventana activa */
 	}
 }
 

@@ -90,7 +90,13 @@ publicar(void *data)
 		}
 		fprintf(f, "%s%d", i++ ? ", " : "", n);
 	}
-	fputs("]}\n", f);
+	/* ventana activa: app y título (la barra del estilo Flujo los enseña) */
+	fputs("], \"activa\": {\"app_id\": ", f);
+	struct view *av = server->active_view;
+	escribir_json_texto(f, av ? view_get_string_prop(av, "app_id") : "");
+	fputs(", \"titulo\": ", f);
+	escribir_json_texto(f, av ? view_get_string_prop(av, "title") : "");
+	fputs("}}\n", f);
 	fclose(f);
 	rename(tmp, ruta_estado);
 }

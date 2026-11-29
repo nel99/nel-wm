@@ -2369,6 +2369,9 @@ view_update_title(struct view *view)
 	assert(view);
 	ssd_update_title(view->ssd);
 	wl_signal_emit_mutable(&view->events.new_title, NULL);
+	if (view == view->server->active_view) {
+		nel_areas_cambio(view->server);	/* título de la ventana activa (estilo Flujo) */
+	}
 }
 
 void
