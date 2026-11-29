@@ -48,7 +48,7 @@ if git.found()
   endif
 endif
 add_project_arguments('-DLABWC_VERSION=@0@'.format(version), language: 'c')
-add_project_arguments('-DNEL_WM_VERSION="0.7.1"', language: 'c')
+add_project_arguments('-DNEL_WM_VERSION="0.7.2"', language: 'c')
 
 wlroots = dependency(
   'wlroots-0.18',

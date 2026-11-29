@@ -401,6 +401,14 @@ nel_blur_init(struct server *server)
 void
 nel_blur_reconfigure(struct server *server)
 {
+	/*
+	 * Nel WM: el radio de las esquinas puede haber cambiado (Ajustes › Apariencia):
+	 * reaplicarlo ya a todas las ventanas, sin esperar a que se redibujen.
+	 */
+	struct view *view;
+	wl_list_for_each(view, &server->views, link) {
+		nel_view_update_corners(view);
+	}
 	aplicar_parametros(server);
 	aplicar_a_todo(server);
 	wlr_log(WLR_INFO, "nel-blur: modo %d (configurado %d), pasadas %d, radio %d, saturación %.2f",
