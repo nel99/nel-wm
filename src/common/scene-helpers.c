@@ -2,7 +2,7 @@
 
 #include <assert.h>
 #include <wlr/types/wlr_output.h>
-#include <wlr/types/wlr_scene.h>
+#include <scenefx/types/wlr_scene.h>
 #include <wlr/util/log.h>
 #include <wlr/util/region.h>
 #include <wlr/util/transform.h>
@@ -10,6 +10,7 @@
 #include "labwc.h"
 #include "magnifier.h"
 #include "output-state.h"
+#include "nel-stats.h"
 
 struct wlr_surface *
 lab_wlr_surface_from_node(struct wlr_scene_node *node)
@@ -101,6 +102,7 @@ lab_wlr_scene_output_commit(struct wlr_scene_output *scene_output,
 		return true;
 	}
 
+	int64_t nel_t0 = nel_stats_now_ns();
 	if (!wlr_scene_output_build_state(scene_output, state, NULL)) {
 		wlr_log(WLR_ERROR, "Failed to build output state for %s",
 			wlr_output->name);
@@ -119,6 +121,9 @@ lab_wlr_scene_output_commit(struct wlr_scene_output *scene_output,
 	}
 
 	bool committed = wlr_output_commit_state(wlr_output, state);
+	if (committed && state->buffer) {
+		nel_stats_frame(wlr_output->name, nel_stats_now_ns() - nel_t0);
+	}
 	/*
 	 * Handle case where the output state test for tearing succeeded,
 	 * but actual commit failed. Retry without tearing.

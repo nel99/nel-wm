@@ -48,7 +48,7 @@ if git.found()
   endif
 endif
 add_project_arguments('-DLABWC_VERSION=@0@'.format(version), language: 'c')
-add_project_arguments('-DNEL_WM_VERSION="0.1.0"', language: 'c')
+add_project_arguments('-DNEL_WM_VERSION="0.2.0"', language: 'c')
 
 wlroots = dependency(
   'wlroots-0.18',
@@ -127,7 +127,15 @@ labwc_inc = include_directories('include')
 
 subdir('protocols')
 
+# Nel WM: SceneFX (efectos: esquinas, sombras, blur) como subproyecto estático dentro del
+# ejecutable. Va antes que wlroots para que sus funciones wlr_scene_* sustituyan a las de wlroots.
+scenefx_proj = subproject('scenefx', default_options: [
+  'default_library=static', 'examples=false', 'werror=false', 'renderers=gles2',
+])
+scenefx = scenefx_proj.get_variable('scenefx')
+
 labwc_deps = [
+  scenefx,
   server_protos,
   wayland_server,
   wlroots,

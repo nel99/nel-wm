@@ -10,6 +10,7 @@ labwc_sources = files(
   'layers.c',
   'magnifier.c',
   'main.c',
+  'nel-stats.c',
   'node.c',
   'osd.c',
   'osd-field.c',

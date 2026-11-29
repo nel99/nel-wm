@@ -9,3 +9,5 @@
 *.user
 build-nel/
 build-deb/
+subprojects/*/
+!subprojects/*.wrap

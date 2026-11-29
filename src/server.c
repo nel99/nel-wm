@@ -38,6 +38,7 @@
 #include "desktop-entry.h"
 #include "idle.h"
 #include "input/keyboard.h"
+#include <scenefx/render/fx_renderer/fx_renderer.h>
 #include "labwc.h"
 #include "layers.h"
 #include "magnifier.h"
@@ -381,7 +382,7 @@ handle_renderer_lost(struct wl_listener *listener, void *data)
 
 	wlr_log(WLR_INFO, "Re-creating renderer after GPU reset");
 
-	struct wlr_renderer *renderer = wlr_renderer_autocreate(server->backend);
+	struct wlr_renderer *renderer = fx_renderer_create(server->backend);
 	if (!renderer) {
 		wlr_log(WLR_ERROR, "Unable to create renderer");
 		return;
@@ -500,7 +501,7 @@ server_init(struct server *server)
 	 * The renderer is responsible for defining the various pixel formats it
 	 * supports for shared memory, this configures that for clients.
 	 */
-	server->renderer = wlr_renderer_autocreate(server->backend);
+	server->renderer = fx_renderer_create(server->backend);
 	if (!server->renderer) {
 		wlr_log(WLR_ERROR, "unable to create renderer");
 		exit(EXIT_FAILURE);
