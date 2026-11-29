@@ -12,6 +12,7 @@
 #include "node.h"
 #include "snap-constraints.h"
 #include "view.h"
+#include "nel-effects.h"
 #include "view-impl-common.h"
 #include "window-rules.h"
 #include "workspaces.h"
@@ -126,6 +127,9 @@ handle_commit(struct wl_listener *listener, void *data)
 	struct wlr_xdg_surface *xdg_surface = xdg_surface_from_view(view);
 	struct wlr_xdg_toplevel *toplevel = xdg_toplevel_from_view(view);
 	assert(view->surface);
+
+	/* Nel WM: esquinas del contenido (las superficies ya están actualizadas) */
+	nel_view_update_corners(view);
 
 	if (xdg_surface->initial_commit) {
 		wlr_log(WLR_DEBUG, "scheduling configure");

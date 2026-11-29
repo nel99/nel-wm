@@ -1,0 +1,42 @@
+diff --git a/types/scene/wlr_scene.c b/types/scene/wlr_scene.c
+index 68937b2..c37e11c 100644
+--- a/types/scene/wlr_scene.c
++++ b/types/scene/wlr_scene.c
+@@ -304,7 +304,36 @@ static void scene_node_opaque_region(struct wlr_scene_node *node, int x, int y,
+ 		}
+ 
+ 		if (scene_buffer->corner_radius > 0) {
+-			// TODO: this is incorrect
++			// Nel WM: opaque except for the rounded corner squares, instead of
++			// treating the whole buffer as transparent (which disables occlusion
++			// culling and makes every window below get rendered).
++			pixman_region32_t region;
++			if (scene_buffer->buffer_is_opaque) {
++				pixman_region32_init_rect(&region, 0, 0, width, height);
++			} else {
++				pixman_region32_init(&region);
++				pixman_region32_copy(&region, &scene_buffer->opaque_region);
++				pixman_region32_intersect_rect(&region, &region, 0, 0, width, height);
++			}
++			int r = scene_buffer->corner_radius;
++			enum corner_location c = scene_buffer->corners;
++			struct { enum corner_location loc; int cx, cy; } corners[] = {
++				{ CORNER_LOCATION_TOP_LEFT, 0, 0 },
++				{ CORNER_LOCATION_TOP_RIGHT, width - r, 0 },
++				{ CORNER_LOCATION_BOTTOM_RIGHT, width - r, height - r },
++				{ CORNER_LOCATION_BOTTOM_LEFT, 0, height - r },
++			};
++			for (size_t i = 0; i < sizeof(corners) / sizeof(corners[0]); i++) {
++				if (c & corners[i].loc) {
++					pixman_region32_t sq;
++					pixman_region32_init_rect(&sq, corners[i].cx, corners[i].cy, r, r);
++					pixman_region32_subtract(&region, &region, &sq);
++					pixman_region32_fini(&sq);
++				}
++			}
++			pixman_region32_translate(&region, x, y);
++			pixman_region32_copy(opaque, &region);
++			pixman_region32_fini(&region);
+ 			return;
+ 		}
+ 

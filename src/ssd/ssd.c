@@ -14,6 +14,7 @@
 #include "ssd-internal.h"
 #include "theme.h"
 #include "view.h"
+#include "nel-effects.h"
 
 struct border
 ssd_thickness(struct view *view)
@@ -323,6 +324,8 @@ ssd_update_geometry(struct ssd *ssd)
 	if (update_extents) {
 		ssd->state.geometry = current;
 	}
+	/* Nel WM: maximizar, restaurar, redimensionar… cambian las esquinas */
+	nel_view_update_corners(view);
 }
 
 void

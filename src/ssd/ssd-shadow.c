@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: GPL-2.0-only
 
 #include <assert.h>
+#include <string.h>
 #include "common/scene-helpers.h"
 #include "labwc.h"
 #include "buffer.h"
 #include "ssd-internal.h"
 #include "theme.h"
 #include "view.h"
+#include "nel-effects.h"
 #include <cairo.h>
 
 #define FOR_EACH_STATE(ssd, tmp) FOR_EACH(tmp, \
@@ -163,7 +165,8 @@ set_shadow_part_geometry(struct ssd_part *part, int width, int height,
 	}
 }
 
-static void
+/* Nel WM: sustituida por nel_shadow_geometry(); se conserva para facilitar merges de labwc */
+static void __attribute__((unused))
 set_shadow_geometry(struct ssd *ssd)
 {
 	struct view *view = ssd->view;
@@ -223,6 +226,92 @@ make_shadow(struct wl_list *parts, enum ssd_part_type type,
 	scene_buf->filter_mode = WLR_SCALE_FILTER_NEAREST;
 }
 
+
+/*
+ * Nel WM: sombras de SceneFX. Un único nodo por estado (activa/inactiva), con desenfoque
+ * gaussiano en la GPU, esquinas redondeadas y recortado para no verse detrás de la ventana.
+ * Tamaño y color salen del tema (window.*.shadow.size/color): «suaves» = tal cual,
+ * «fuertes» = 1,3× más grandes y el doble de opacas (máx. 60 %).
+ */
+static void
+nel_shadow_params(struct theme *theme, int active, int level,
+		float *sigma, float color[4], int *offset_y)
+{
+	float size = theme->window[active].shadow_size;
+	memcpy(color, theme->window[active].shadow_color, sizeof(float) * 4);
+	if (level >= 2) {
+		size *= 1.3f;
+		float a = color[3] * 2.0f;
+		if (a > 0.6f) {
+			a = 0.6f;
+		}
+		/* colores del tema premultiplicados: escalar también rgb */
+		float k = color[3] > 0 ? a / color[3] : 0;
+		for (int i = 0; i < 4; i++) {
+			color[i] *= k;
+		}
+	}
+	*sigma = size;
+	*offset_y = (int)(size / 5.0f);	/* luz desde arriba */
+}
+
+static void
+nel_shadow_create(struct ssd *ssd)
+{
+	struct theme *theme = ssd->view->server->theme;
+	int level = nel_shadow_level();
+	struct ssd_sub_tree *subtree;
+
+	FOR_EACH_STATE(ssd, subtree) {
+		wl_list_init(&subtree->parts);
+		int active = (subtree == &ssd->shadow.active) ? THEME_ACTIVE : THEME_INACTIVE;
+		ssd->shadow.nel[active] = NULL;
+		if (level == 0 || theme->window[active].shadow_size <= 0) {
+			continue;
+		}
+		subtree->tree = wlr_scene_tree_create(ssd->shadow.tree);
+		float sigma, color[4];
+		int offset_y;
+		nel_shadow_params(theme, active, level, &sigma, color, &offset_y);
+		ssd->shadow.nel[active] = wlr_scene_shadow_create(subtree->tree,
+			0, 0, rc.corner_radius, sigma, color);
+	} FOR_EACH_END
+}
+
+static void
+nel_shadow_geometry(struct ssd *ssd)
+{
+	struct view *view = ssd->view;
+	struct theme *theme = view->server->theme;
+	int level = nel_shadow_level();
+	int titlebar_height = ssd->titlebar.height;
+	int width = view->current.width;
+	int height = view_effective_height(view, false) + titlebar_height;
+	int radius = nel_view_rounded(view) ? rc.corner_radius : 0;
+
+	for (int active = 0; active < 2; active++) {
+		struct wlr_scene_shadow *sh = ssd->shadow.nel[active];
+		if (!sh) {
+			continue;
+		}
+		float sigma, color[4];
+		int off;
+		nel_shadow_params(theme, active, level, &sigma, color, &off);
+		int m = (int)sigma;
+		wlr_scene_shadow_set_blur_sigma(sh, sigma);
+		wlr_scene_shadow_set_color(sh, color);
+		wlr_scene_shadow_set_corner_radius(sh, radius);
+		wlr_scene_shadow_set_size(sh, width + 2 * m, height + 2 * m);
+		wlr_scene_node_set_position(&sh->node, -m, -titlebar_height - m + off);
+		/* hueco con la forma de la ventana: la sombra no se ve detrás */
+		wlr_scene_shadow_set_clipped_region(sh, (struct clipped_region) {
+			.corner_radius = radius,
+			.corners = CORNER_LOCATION_ALL,
+			.area = { m, m - off, width, height },
+		});
+	}
+}
+
 void
 ssd_shadow_create(struct ssd *ssd)
 {
@@ -230,6 +319,13 @@ ssd_shadow_create(struct ssd *ssd)
 	assert(!ssd->shadow.tree);
 
 	ssd->shadow.tree = wlr_scene_tree_create(ssd->tree);
+
+	/* Nel WM: con SceneFX las sombras las dibuja nel_shadow_*() */
+	if (true) {
+		nel_shadow_create(ssd);
+		ssd_shadow_update(ssd);
+		return;
+	}
 
 	struct theme *theme = ssd->view->server->theme;
 	struct wlr_buffer *corner_top_buffer;
@@ -290,11 +386,12 @@ ssd_shadow_update(struct ssd *ssd)
 
 	struct view *view = ssd->view;
 	bool maximized = view->maximized == VIEW_AXIS_BOTH;
-	bool show_shadows =
-		rc.shadows_enabled && !maximized && !view_is_tiled(ssd->view);
+	/* maximizadas: nunca sombra (ocupan toda la pantalla), aunque se redondeen */
+	bool show_shadows = nel_shadow_level() > 0
+		&& !maximized && !view_is_tiled(ssd->view) && !view->fullscreen;
 	wlr_scene_node_set_enabled(&ssd->shadow.tree->node, show_shadows);
 	if (show_shadows) {
-		set_shadow_geometry(ssd);
+		nel_shadow_geometry(ssd);
 	}
 }
 

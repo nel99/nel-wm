@@ -92,6 +92,10 @@ struct rcxml {
 	bool title_layout_loaded;
 	bool ssd_keep_border;
 	bool shadows_enabled;
+	/* Nel WM: <nel><shadows>off|soft|strong</shadows> (-1 = según dropShadows) */
+	int nel_shadows;
+	/* Nel WM: <nel><roundMaximized>yes|no</roundMaximized> */
+	bool nel_round_maximized;
 	struct font font_activewindow;
 	struct font font_inactivewindow;
 	struct font font_menuheader;

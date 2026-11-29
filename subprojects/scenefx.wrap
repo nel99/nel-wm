@@ -3,3 +3,5 @@
 url = https://github.com/wlrfx/scenefx.git
 revision = b92dcb43bcf0da17ba8bfbdd7385dce75383628c
 depth = 1
+# Nel WM: parche propio (las ventanas redondeadas siguen siendo opacas salvo las esquinas)
+diff_files = scenefx-opaco-esquinas.patch

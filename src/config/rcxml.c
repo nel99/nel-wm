@@ -1088,6 +1088,19 @@ entry(xmlNode *node, char *nodename, char *content, struct parser_state *state)
 		set_bool(content, &rc.ssd_keep_border);
 	} else if (!strcasecmp(nodename, "dropShadows.theme")) {
 		set_bool(content, &rc.shadows_enabled);
+	/* Nel WM: <nel> ... </nel> */
+	} else if (!strcasecmp(nodename, "shadows.nel")) {
+		if (!strcasecmp(content, "off") || !strcasecmp(content, "no")) {
+			rc.nel_shadows = 0;
+		} else if (!strcasecmp(content, "strong")) {
+			rc.nel_shadows = 2;
+		} else if (!strcasecmp(content, "soft")) {
+			rc.nel_shadows = 1;
+		} else {
+			wlr_log(WLR_ERROR, "<nel><shadows>: valor no válido «%s» (off|soft|strong)", content);
+		}
+	} else if (!strcasecmp(nodename, "roundMaximized.nel")) {
+		set_bool(content, &rc.nel_round_maximized);
 	} else if (!strcmp(nodename, "name.font.theme")) {
 		fill_font(nodename, content, font_place);
 	} else if (!strcmp(nodename, "size.font.theme")) {
@@ -1440,6 +1453,8 @@ rcxml_init(void)
 	rc.ssd_keep_border = true;
 	rc.corner_radius = 8;
 	rc.shadows_enabled = false;
+	rc.nel_shadows = -1;
+	rc.nel_round_maximized = false;
 
 	rc.gap = 0;
 	rc.adaptive_sync = LAB_ADAPTIVE_SYNC_DISABLED;

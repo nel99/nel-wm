@@ -109,6 +109,8 @@ struct ssd {
 		struct wlr_scene_tree *tree;
 		struct ssd_sub_tree active;
 		struct ssd_sub_tree inactive;
+		/* Nel WM: sombras de SceneFX (sustituyen a las de labwc) */
+		struct wlr_scene_shadow *nel[2];
 	} shadow;
 
 	/*

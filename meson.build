@@ -3,7 +3,7 @@ project(
   'c',
   version: '0.8.3',
   license: 'GPL-2.0-only',
-  meson_version: '>=0.59.0',
+  meson_version: '>=0.63.0',
   default_options: [
     'c_std=c11',
     'warning_level=2',
@@ -48,7 +48,7 @@ if git.found()
   endif
 endif
 add_project_arguments('-DLABWC_VERSION=@0@'.format(version), language: 'c')
-add_project_arguments('-DNEL_WM_VERSION="0.2.0"', language: 'c')
+add_project_arguments('-DNEL_WM_VERSION="0.3.0"', language: 'c')
 
 wlroots = dependency(
   'wlroots-0.18',

@@ -11,3 +11,4 @@ build-nel/
 build-deb/
 subprojects/*/
 !subprojects/*.wrap
+!subprojects/packagefiles/
