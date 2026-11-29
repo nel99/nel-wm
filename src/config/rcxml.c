@@ -1101,6 +1101,22 @@ entry(xmlNode *node, char *nodename, char *content, struct parser_state *state)
 		}
 	} else if (!strcasecmp(nodename, "roundMaximized.nel")) {
 		set_bool(content, &rc.nel_round_maximized);
+	} else if (!strcasecmp(nodename, "mode.blur.nel")) {
+		if (!strcasecmp(content, "off") || !strcasecmp(content, "no")) {
+			rc.nel_blur_mode = 0;
+		} else if (!strcasecmp(content, "light")) {
+			rc.nel_blur_mode = 1;
+		} else if (!strcasecmp(content, "full")) {
+			rc.nel_blur_mode = 2;
+		} else {
+			wlr_log(WLR_ERROR, "<nel><blur mode>: valor no válido «%s» (off|light|full)", content);
+		}
+	} else if (!strcasecmp(nodename, "passes.blur.nel")) {
+		rc.nel_blur_passes = MAX(0, MIN(atoi(content), 8));
+	} else if (!strcasecmp(nodename, "radius.blur.nel")) {
+		rc.nel_blur_radius = MAX(0, MIN(atoi(content), 30));
+	} else if (!strcasecmp(nodename, "saturation.blur.nel")) {
+		rc.nel_blur_saturation = MAX(0.0f, MIN(strtof(content, NULL), 3.0f));
 	} else if (!strcmp(nodename, "name.font.theme")) {
 		fill_font(nodename, content, font_place);
 	} else if (!strcmp(nodename, "size.font.theme")) {
@@ -1455,6 +1471,10 @@ rcxml_init(void)
 	rc.shadows_enabled = false;
 	rc.nel_shadows = -1;
 	rc.nel_round_maximized = false;
+	rc.nel_blur_mode = 1;
+	rc.nel_blur_passes = 2;
+	rc.nel_blur_radius = 5;
+	rc.nel_blur_saturation = 1.15f;
 
 	rc.gap = 0;
 	rc.adaptive_sync = LAB_ADAPTIVE_SYNC_DISABLED;

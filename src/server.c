@@ -40,6 +40,7 @@
 #include "input/keyboard.h"
 #include <scenefx/render/fx_renderer/fx_renderer.h>
 #include "labwc.h"
+#include "nel-effects.h"
 #include "layers.h"
 #include "magnifier.h"
 #include "menu/menu.h"
@@ -88,6 +89,8 @@ reload_config_and_theme(struct server *server)
 	resize_indicator_reconfigure(server);
 	kde_server_decoration_update_default();
 	workspaces_reconfigure(server);
+	/* Nel WM: parámetros de blur y reaplicar a todo */
+	nel_blur_reconfigure(server);
 }
 
 static int
@@ -582,6 +585,9 @@ server_init(struct server *server)
 	server->unmanaged_tree = wlr_scene_tree_create(&server->scene->tree);
 #endif
 	server->menu_tree = wlr_scene_tree_create(&server->scene->tree);
+
+	/* Nel WM: blur (parámetros + apagado automático por batería/GPU) */
+	nel_blur_init(server);
 
 	workspaces_init(server);
 

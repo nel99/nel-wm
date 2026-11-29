@@ -96,6 +96,11 @@ struct rcxml {
 	int nel_shadows;
 	/* Nel WM: <nel><roundMaximized>yes|no</roundMaximized> */
 	bool nel_round_maximized;
+	/* Nel WM: <nel><blur mode="off|light|full" passes radius saturation /> */
+	int nel_blur_mode;		/* 0 off, 1 light (cacheado), 2 full */
+	int nel_blur_passes;
+	int nel_blur_radius;
+	float nel_blur_saturation;
 	struct font font_activewindow;
 	struct font font_inactivewindow;
 	struct font font_menuheader;

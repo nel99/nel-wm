@@ -26,6 +26,7 @@
 #include "common/spawn.h"
 #include "common/string-helpers.h"
 #include "labwc.h"
+#include "nel-effects.h"
 #include "menu/menu.h"
 #include "workspaces.h"
 #include "view.h"
@@ -161,6 +162,17 @@ item_create(struct menu *menu, const char *text, bool show_arrow)
 	return menuitem;
 }
 
+/*
+ * Nel WM: con fondo de menú translúcido (cristal), el texto se dibuja sobre fondo
+ * transparente; si no, se vería un «parche» más opaco detrás de cada etiqueta.
+ */
+static float nel_transparente[4] = { 0, 0, 0, 0 };
+static float *
+nel_text_bg(float *bg_color)
+{
+	return bg_color[3] < 1.0f ? nel_transparente : bg_color;
+}
+
 static struct wlr_scene_tree *
 item_create_scene_for_state(struct menuitem *item, float *text_color,
 	float *bg_color)
@@ -199,7 +211,7 @@ item_create_scene_for_state(struct menuitem *item, float *text_color,
 	struct scaled_font_buffer *label_buffer = scaled_font_buffer_create(tree);
 	assert(label_buffer);
 	scaled_font_buffer_update(label_buffer, item->text, label_max_width,
-		&rc.font_menuitem, text_color, bg_color);
+		&rc.font_menuitem, text_color, nel_text_bg(bg_color));
 	/* Vertically center and left-align label */
 	int x = theme->menu_items_padding_x + icon_width;
 	int y = (theme->menu_item_height - label_buffer->height) / 2;
@@ -213,7 +225,7 @@ item_create_scene_for_state(struct menuitem *item, float *text_color,
 	struct scaled_font_buffer *arrow_buffer = scaled_font_buffer_create(tree);
 	assert(arrow_buffer);
 	scaled_font_buffer_update(arrow_buffer, item->arrow, -1,
-		&rc.font_menuitem, text_color, bg_color);
+		&rc.font_menuitem, text_color, nel_text_bg(bg_color));
 	/* Vertically center and right-align arrow */
 	x += label_max_width;
 	y = (theme->menu_item_height - label_buffer->height) / 2;
@@ -337,7 +349,7 @@ title_create_scene(struct menuitem *menuitem, int *item_y)
 	assert(title_font_buffer);
 	scaled_font_buffer_update(title_font_buffer, menuitem->text,
 		bg_width - 2 * theme->menu_items_padding_x,
-		&rc.font_menuheader, text_color, bg_color);
+		&rc.font_menuheader, text_color, nel_text_bg(bg_color));
 
 	int title_x = 0;
 	switch (theme->menu_title_text_justify) {
@@ -1390,6 +1402,7 @@ menu_open_root(struct menu *menu, int x, int y)
 	menu_configure(menu, (struct wlr_box){.x = x, .y = y});
 	wlr_scene_node_set_enabled(&menu->scene_tree->node, true);
 	menu->server->menu_current = menu;
+	nel_blur_menu(menu->server->menu_tree);
 	selected_item = NULL;
 	seat_focus_override_begin(&menu->server->seat,
 		LAB_INPUT_STATE_MENU, LAB_CURSOR_DEFAULT);

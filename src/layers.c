@@ -19,6 +19,7 @@
 #include "config/rcxml.h"
 #include "layers.h"
 #include "labwc.h"
+#include "nel-effects.h"
 #include "node.h"
 
 #define LAB_LAYERSHELL_VERSION 4
@@ -68,6 +69,9 @@ layers_arrange(struct output *output)
 	struct wlr_box usable_area = full_area;
 
 	apply_override(output, &usable_area);
+
+	/* Nel WM: el blur cacheado cubre toda la salida */
+	nel_blur_output_arrange(output);
 
 	struct server *server = output->server;
 	struct wlr_scene_output *scene_output =
@@ -256,6 +260,9 @@ handle_surface_commit(struct wl_listener *listener, void *data)
 	uint32_t committed = layer_surface->current.committed;
 	struct output *output = (struct output *)wlr_output->data;
 
+	/* Nel WM: blur */
+	nel_blur_layer_commit(output, layer->scene_layer_surface);
+
 	/* Process layer change */
 	if (committed & WLR_LAYER_SURFACE_V1_STATE_LAYER) {
 		wlr_scene_node_reparent(&layer->scene_layer_surface->tree->node,
@@ -325,6 +332,10 @@ handle_unmap(struct wl_listener *listener, void *data)
 		layer->scene_layer_surface->layer_surface;
 	if (layer_surface->output) {
 		output_update_usable_area(layer_surface->output->data);
+	}
+	/* Nel WM: si era el fondo o un widget, la caché del blur cambia */
+	if (layer_surface->current.layer <= ZWLR_LAYER_SHELL_V1_LAYER_BOTTOM) {
+		nel_blur_mark_dirty(layer->server);
 	}
 	struct seat *seat = &layer->server->seat;
 	if (seat->focused_layer == layer_surface) {

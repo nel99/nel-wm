@@ -179,6 +179,7 @@ output_destroy_notify(struct wl_listener *listener, void *data)
 	wlr_scene_node_destroy(&output->layer_popup_tree->node);
 	wlr_scene_node_destroy(&output->osd_tree->node);
 	wlr_scene_node_destroy(&output->session_lock_tree->node);
+	wlr_scene_node_destroy(&output->nel_blur->node);
 	if (output->workspace_osd) {
 		wlr_scene_node_destroy(&output->workspace_osd->node);
 		output->workspace_osd = NULL;
@@ -522,6 +523,10 @@ new_output_notify(struct wl_listener *listener, void *data)
 	 */
 	wlr_scene_node_lower_to_bottom(&output->layer_tree[1]->node);
 	wlr_scene_node_lower_to_bottom(&output->layer_tree[0]->node);
+
+	/* Nel WM: blur cacheado del fondo de pantalla + capa inferior */
+	output->nel_blur = wlr_scene_optimized_blur_create(&server->scene->tree, 0, 0);
+	wlr_scene_node_place_above(&output->nel_blur->node, &output->layer_tree[1]->node);
 
 	struct wlr_scene_node *menu_node = &server->menu_tree->node;
 	wlr_scene_node_place_below(&output->layer_tree[2]->node, menu_node);
