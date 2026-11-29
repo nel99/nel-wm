@@ -19,6 +19,7 @@
 #include "config/rcxml.h"
 #include "layers.h"
 #include "labwc.h"
+#include "nel-barra.h"
 #include "nel-effects.h"
 #include "nel-anim.h"
 #include "node.h"
@@ -49,6 +50,14 @@ arrange_one_layer(const struct wlr_box *full_area, struct wlr_box *usable_area,
 		struct lab_layer_surface *surface = node_layer_surface_from_node(node);
 		struct wlr_scene_layer_surface_v1 *scene = surface->scene_layer_surface;
 		if (!!scene->layer_surface->current.exclusive_zone != exclusive) {
+			continue;
+		}
+		/* Nel WM: barra oculta/superpuesta: se coloca sin restar su zona reservada */
+		struct wlr_output *wo = scene->layer_surface->output;
+		if (exclusive && wo && nel_barra_es_barra(scene)
+				&& nel_barra_ignora_zona(wo->data)) {
+			struct wlr_box copia = *usable_area;
+			wlr_scene_layer_surface_v1_configure(scene, full_area, &copia);
 			continue;
 		}
 		wlr_scene_layer_surface_v1_configure(scene, full_area, usable_area);
@@ -112,6 +121,8 @@ layers_arrange(struct output *output)
 	}
 
 	output->usable_area = usable_area;
+	/* Nel WM: barra automática: reaplicar su desplazamiento */
+	nel_barra_tras_colocar(output);
 }
 
 static void
@@ -334,6 +345,7 @@ handle_unmap(struct wl_listener *listener, void *data)
 		layer->scene_layer_surface->layer_surface;
 	/* Nel WM: el panel de áreas vuelve a la isla */
 	nel_anim_layer_unmap(layer->scene_layer_surface);
+	nel_barra_cambio(layer->server);
 	if (layer_surface->output) {
 		output_update_usable_area(layer_surface->output->data);
 	}
@@ -358,6 +370,7 @@ handle_map(struct wl_listener *listener, void *data)
 	}
 	/* Nel WM: el panel de áreas crece desde la isla */
 	nel_anim_layer_map(layer->scene_layer_surface);
+	nel_barra_cambio(layer->server);
 
 	/*
 	 * Since moving to the wlroots scene-graph API, there is no need to

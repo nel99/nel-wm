@@ -41,6 +41,7 @@
 #include <scenefx/render/fx_renderer/fx_renderer.h>
 #include "labwc.h"
 #include "nel-areas.h"
+#include "nel-barra.h"
 #include "nel-vista.h"
 #include "nel-anim.h"
 #include "nel-effects.h"
@@ -94,6 +95,7 @@ reload_config_and_theme(struct server *server)
 	workspaces_reconfigure(server);
 	/* Nel WM: parámetros de blur y reaplicar a todo */
 	nel_blur_reconfigure(server);
+	nel_barra_cambio(server);
 }
 
 static int
@@ -595,6 +597,8 @@ server_init(struct server *server)
 	nel_anim_init(server);
 	/* Nel WM: vista de áreas de trabajo */
 	nel_vista_init(server);
+	/* Nel WM: barra inferior automática */
+	nel_barra_init(server);
 
 	workspaces_init(server);
 

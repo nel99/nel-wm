@@ -24,6 +24,7 @@
 #include "ssd.h"
 #include "nel-areas.h"
 #include "nel-vista.h"
+#include "nel-barra.h"
 #include "nel-anim.h"
 #include "view.h"
 #include "window-rules.h"
@@ -1471,6 +1472,7 @@ view_maximize(struct view *view, enum view_axis axis,
 		view_apply_special_geometry(view);
 	}
 	nel_anim_view_maximize(view, nel_antes);
+	nel_barra_cambio(view->server);
 }
 
 void
@@ -1748,6 +1750,7 @@ view_set_fullscreen(struct view *view, bool fullscreen)
 		view_apply_special_geometry(view);
 	}
 	set_adaptive_sync_fullscreen(view);
+	nel_barra_cambio(view->server);
 }
 
 static bool

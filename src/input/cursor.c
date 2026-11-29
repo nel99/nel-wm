@@ -21,6 +21,7 @@
 #include "input/tablet.h"
 #include "input/tablet-tool.h"
 #include "input/touch.h"
+#include "nel-barra.h"
 #include "nel-vista.h"
 #include "labwc.h"
 #include "layers.h"
@@ -577,6 +578,8 @@ cursor_get_resize_edges(struct wlr_cursor *cursor, struct cursor_context *ctx)
 bool
 cursor_process_motion(struct server *server, uint32_t time, double *sx, double *sy)
 {
+	/* Nel WM: barra automática (borde inferior) */
+	nel_barra_movimiento(server);
 	/* Nel WM: vista de áreas (arrastre) y esquina activa */
 	if (nel_vista_movimiento(server)) {
 		return false;

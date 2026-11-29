@@ -1111,6 +1111,14 @@ entry(xmlNode *node, char *nodename, char *content, struct parser_state *state)
 		} else {
 			wlr_log(WLR_ERROR, "<nel><blur mode>: valor no válido «%s» (off|light|full)", content);
 		}
+	} else if (!strcasecmp(nodename, "autohideBar.nel")) {
+		if (!strcasecmp(content, "never") || !strcasecmp(content, "no")) {
+			rc.nel_barra_auto = 0;
+		} else if (!strcasecmp(content, "maximized") || !strcasecmp(content, "yes")) {
+			rc.nel_barra_auto = 1;
+		} else {
+			wlr_log(WLR_ERROR, "<nel><autohideBar>: valor no válido «%s» (maximized|never)", content);
+		}
 	} else if (!strcasecmp(nodename, "animations.nel")) {
 		if (!strcasecmp(content, "off") || !strcasecmp(content, "no")) {
 			rc.nel_anim = 0;
@@ -1486,6 +1494,7 @@ rcxml_init(void)
 	rc.nel_blur_radius = 5;
 	rc.nel_blur_saturation = 1.15f;
 	rc.nel_anim = 2;
+	rc.nel_barra_auto = 1;
 
 	rc.gap = 0;
 	rc.adaptive_sync = LAB_ADAPTIVE_SYNC_DISABLED;

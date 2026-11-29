@@ -413,6 +413,15 @@ struct output {
 	struct wlr_scene_tree *session_lock_tree;
 	/* Nel WM: blur cacheado del fondo (encima de la capa inferior) */
 	struct wlr_scene_optimized_blur *nel_blur;
+	/* Nel WM: barra inferior automática (src/nel-barra.c) */
+	struct {
+		bool ignora_zona;	/* su zona reservada no resta espacio (oculta o superpuesta) */
+		bool revelada;		/* sacada con el ratón por encima de una ventana maximizada */
+		bool pantalla_completa;	/* había pantalla completa en la última comprobación */
+		int desplaz;		/* desplazamiento hacia abajo aplicado ahora (px) */
+		int desde, hacia;	/* animación del desplazamiento */
+		int64_t t0;
+	} nel_barra;
 	struct wlr_scene_buffer *workspace_osd;
 	/* In output-relative scene coordinates */
 	struct wlr_box usable_area;

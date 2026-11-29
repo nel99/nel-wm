@@ -20,6 +20,7 @@
 #include <wlr/util/log.h>
 #include "labwc.h"
 #include "nel-areas.h"
+#include "nel-barra.h"
 #include "nel-vista.h"
 #include "view.h"
 #include "workspaces.h"
@@ -96,6 +97,8 @@ publicar(void *data)
 void
 nel_areas_cambio(struct server *server)
 {
+	/* Nel WM: lo que cambia las áreas puede cambiar también la barra automática */
+	nel_barra_cambio(server);
 	if (!idle_src && ruta_estado[0]) {
 		idle_src = wl_event_loop_add_idle(server->wl_event_loop, publicar, server);
 	}
