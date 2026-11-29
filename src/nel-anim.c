@@ -123,6 +123,13 @@ nunca_acepta_input(struct wlr_scene_buffer *b, double *sx, double *sy)
 	return false;
 }
 
+static bool
+copia_sin_entrada(struct wlr_scene_buffer *buffer, double *sx, double *sy)
+{
+	(void)buffer; (void)sx; (void)sy;
+	return false;
+}
+
 static void
 capturar_nodo(struct anim *a, struct wlr_scene_node *node, int x, int y, bool raiz)
 {
@@ -156,6 +163,8 @@ capturar_nodo(struct anim *a, struct wlr_scene_node *node, int x, int y, bool ra
 		if (!b) {
 			return;
 		}
+		/* las copias solo se ven: el puntero las atraviesa (si no, el fundido «bloquea» el escritorio) */
+		b->point_accepts_input = copia_sin_entrada;
 		wlr_scene_buffer_set_source_box(b, &src->src_box);
 		wlr_scene_buffer_set_transform(b, src->transform);
 		wlr_scene_buffer_set_filter_mode(b, src->filter_mode);
