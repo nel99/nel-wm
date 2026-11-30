@@ -15,6 +15,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/stat.h>
 #include <unistd.h>
 #include <wlr/util/log.h>
@@ -111,6 +112,72 @@ nel_areas_cambio(struct server *server)
 	}
 }
 
+/*
+ * «app ID [ID…]» (nel-pin, apps fijadas de la barra): si la ventana activa es de esa app, se minimiza;
+ * si no, su ventana más reciente (server->views va de la de delante a la de atrás) se restaura si estaba
+ * minimizada, se sube, recibe el foco y, si está en otra área, se cambia a esa área (desktop_focus_view).
+ */
+static bool
+es_de_app(struct view *view, char ids[][64], int n)
+{
+	const char *a = view_get_string_prop(view, "app_id");
+	if (!a || !*a) {
+		return false;
+	}
+	for (int i = 0; i < n; i++) {
+		if (!strcasecmp(a, ids[i])) {
+			return true;
+		}
+	}
+	return false;
+}
+
+static void
+orden_app(struct server *server, const char *lista)
+{
+	char ids[8][64];
+	int n = 0;
+	const char *p = lista;
+	while (*p && n < 8) {
+		while (*p == ' ') {
+			p++;
+		}
+		int l = 0;
+		while (p[l] && p[l] != ' ' && l < 63) {
+			ids[n][l] = p[l];
+			l++;
+		}
+		if (!l) {
+			break;
+		}
+		ids[n++][l] = '\0';
+		p += l;
+	}
+	if (!n) {
+		return;
+	}
+	nel_vista_cancelar();
+	struct view *activa = server->active_view;
+	if (activa && activa->mapped && !activa->minimized && es_de_app(activa, ids, n)
+			&& activa->workspace == server->workspaces.current) {
+		view_minimize(activa, true);
+		wlr_log(WLR_INFO, "nel-areas: app %s: delante → minimizada", ids[0]);
+		return;
+	}
+	struct view *view;
+	for_each_view(view, &server->views, LAB_VIEW_CRITERIA_NONE) {
+		if (es_de_app(view, ids, n)) {
+			bool estaba_min = view->minimized;
+			desktop_focus_view(view, /* raise */ true);
+			wlr_log(WLR_INFO, "nel-areas: app %s: traída al frente%s", ids[0],
+				estaba_min ? " (estaba minimizada)" : "");
+			nel_areas_cambio(server);
+			return;
+		}
+	}
+	wlr_log(WLR_INFO, "nel-areas: app %s: no hay ventanas", ids[0]);
+}
+
 static void
 orden(struct server *server, const char *s)
 {
@@ -120,6 +187,10 @@ orden(struct server *server, const char *s)
 		nel_vista_cancelar();
 		nel_fundido_cancelar();
 		wlr_log(WLR_INFO, "nel-areas: reparar (vista y fundido cancelados)");
+		return;
+	}
+	if (!strncmp(s, "app ", 4)) {
+		orden_app(server, s + 4);
 		return;
 	}
 	if (sscanf(s, "fundido %d", &n) == 1) {
