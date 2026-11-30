@@ -38,6 +38,7 @@
 #include "nel-vista.h"
 #include "view.h"
 #include "workspaces.h"
+#include "common/scaled-icon-buffer.h"
 
 #define MAX_AREAS 9
 #define DURACION_MS 200
@@ -52,7 +53,9 @@ struct mini {
 	struct wlr_box destino;	/* hueco en la cuadrícula */
 	bool minimizada;
 	struct wlr_scene_rect *marco;
+	struct wlr_scene_shadow *sombra;	/* sombra suave propia (la de la ventana no se copia) */
 	struct scaled_font_buffer *titulo;
+	struct scaled_icon_buffer *icono;
 };
 
 enum modo { MODO_AREAS, MODO_VENTANAS };
@@ -164,13 +167,20 @@ dibujar_ventanas(float p)
 	wl_array_for_each(m, &V.minis) {
 		if (m->minimizada) {
 			m->ahora = m->destino;
-			nel_copia_colocar(m->copia, m->ahora, p);
+			nel_copia_colocar(m->copia, m->ahora, 0.7f * p);
 		} else {
 			m->ahora = mezclar(m->real, m->destino, p);
 			nel_copia_colocar(m->copia, m->ahora, 1.0f);
 		}
 		if (m->titulo && m->titulo->scene_buffer) {
 			wlr_scene_buffer_set_opacity(m->titulo->scene_buffer, p);
+		}
+		if (m->icono && m->icono->scene_buffer) {
+			wlr_scene_buffer_set_opacity(m->icono->scene_buffer, p);
+		}
+		if (m->sombra) {
+			float c[4] = { 0, 0, 0, 0.28f * p };	/* sombra suave, también sobre ventanas oscuras */
+			wlr_scene_shadow_set_color(m->sombra, c);
 		}
 		if (m->marco) {
 			color_alfa(m->marco, BLANCO, i == V.encima ? p : 0.0f);
@@ -267,7 +277,7 @@ crear_minis_area(int area)
 				continue;
 			}
 			struct wlr_box real = nel_anim_caja_visible(view, view->current);
-			struct nel_copia *c = nel_copia_crear(V.raiz, nodo, real);
+			struct nel_copia *c = nel_copia_crear_recortada(V.raiz, nodo, real);
 			if (nel_copia_vacia(c)) {
 				nel_copia_destruir(c);
 				break;
@@ -370,6 +380,17 @@ maquetar_ventanas(void)
 	int cw = (z.width - (cols - 1) * hueco) / cols;
 	int ch = (z.height - (filas - 1) * hueco) / filas - titulo;
 	struct mini *ms = V.minis.data;
+	/* escala: la de cada ventana para caber en su hueco (nunca más grande que la real), pero acotada a 1,6
+	 * veces la menor de todas: así se respeta el orden de tamaños (una pequeña no sale mayor que una grande) */
+	float s_min = 1.0f;
+	for (int k = 0; k < n; k++) {
+		struct wlr_box *r = &ms[k].real;
+		if (r->width > 0 && r->height > 0) {
+			float sw = (float)cw / r->width, sh = (float)ch / r->height;
+			float f = sw < sh ? sw : sh;
+			s_min = f < s_min ? f : s_min;
+		}
+	}
 	for (int k = 0; k < n; k++) {
 		struct mini *m = &ms[n - 1 - k];	/* de arriba abajo en la pila */
 		int f = k / cols, c = k % cols;
@@ -379,6 +400,9 @@ maquetar_ventanas(void)
 		if (m->real.width > 0 && m->real.height > 0) {
 			float sw = (float)cw / m->real.width, sh = (float)ch / m->real.height;
 			s = sw < sh ? sw : sh;
+			if (s > 1.6f * s_min) {
+				s = 1.6f * s_min;
+			}
 			if (s > 1.0f) {
 				s = 1.0f;
 			}
@@ -390,22 +414,48 @@ maquetar_ventanas(void)
 		int borde = 3;
 		m->marco = wlr_scene_rect_create(V.raiz, w + 2 * borde, h + 2 * borde, TRANSPARENTE);
 		wlr_scene_node_set_position(&m->marco->node, m->destino.x - borde, m->destino.y - borde);
-		wlr_scene_rect_set_corner_radius(m->marco, 12 + borde, CORNER_LOCATION_ALL);
+		wlr_scene_rect_set_corner_radius(m->marco, 10 + borde, CORNER_LOCATION_ALL);
 		wlr_scene_rect_set_clipped_region(m->marco, (struct clipped_region){
-			.corner_radius = 12, .corners = CORNER_LOCATION_ALL,
+			.corner_radius = 10, .corners = CORNER_LOCATION_ALL,	/* = esquinas de la miniatura */
 			.area = { borde, borde, w, h },
 		});
 		wlr_scene_node_lower_to_bottom(&m->marco->node);
 		wlr_scene_node_place_above(&m->marco->node, &V.velo->node);
+		/* sombra suave debajo de todo (con hueco: no se ve detrás de la miniatura) */
+		int sg = 16, off = 6;
+		float sin_color[4] = { 0, 0, 0, 0 };
+		m->sombra = wlr_scene_shadow_create(V.raiz, w + 2 * sg, h + 2 * sg, 12, sg, sin_color);
+		if (m->sombra) {
+			wlr_scene_node_set_position(&m->sombra->node, m->destino.x - sg, m->destino.y - sg + off);
+			wlr_scene_shadow_set_clipped_region(m->sombra, (struct clipped_region){
+				.corner_radius = 10, .corners = CORNER_LOCATION_ALL, .area = { sg, sg - off, w, h },
+			});
+			wlr_scene_node_lower_to_bottom(&m->sombra->node);
+			wlr_scene_node_place_above(&m->sombra->node, &V.velo->node);
+		}
+		/* título con el icono de la app delante, centrados bajo la miniatura */
+		int ico = 20, sep = 8;
+		const char *app_id = m->view ? view_get_string_prop(m->view, "app_id") : NULL;
+		m->icono = app_id && *app_id ? scaled_icon_buffer_create(V.raiz, V.server, ico, ico) : NULL;
+		if (m->icono) {
+			scaled_icon_buffer_set_app_id(m->icono, app_id);
+		}
 		m->titulo = scaled_font_buffer_create(V.raiz);
 		if (m->titulo) {
-			const char *t = m->view ? view_get_string_prop(m->view, "title") : "";
-			if (!t) {
-				t = "";
+			const char *t0 = m->view ? view_get_string_prop(m->view, "title") : "";
+			char t[300];
+			/* minimizadas: Nel WM no guarda la imagen del título ni de los botones de una ventana que no está
+			 * en pantalla: se dice en el título y la miniatura va algo transparente */
+			snprintf(t, sizeof(t), "%s%s", t0 ? t0 : "", m->minimizada ? "  ·  minimizada" : "");
+			int max_t = cw - (m->icono ? ico + sep : 0);
+			scaled_font_buffer_update(m->titulo, t, max_t > 40 ? max_t : 40, &rc.font_osd, BLANCO, TRANSPARENTE);
+			int total = m->titulo->width + (m->icono ? ico + sep : 0);
+			int tx = celda_x + (cw - total) / 2, ty = m->destino.y + h + 10;
+			if (m->icono) {
+				wlr_scene_node_set_position(&m->icono->scene_buffer->node, tx, ty + (m->titulo->height - ico) / 2);
+				tx += ico + sep;
 			}
-			scaled_font_buffer_update(m->titulo, t, cw, &rc.font_osd, BLANCO, TRANSPARENTE);
-			wlr_scene_node_set_position(&m->titulo->scene_buffer->node,
-				celda_x + (cw - m->titulo->width) / 2, m->destino.y + h + 10);
+			wlr_scene_node_set_position(&m->titulo->scene_buffer->node, tx, ty);
 		}
 	}
 }

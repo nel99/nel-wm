@@ -55,6 +55,7 @@ struct elemento {
 	float color[4];		/* rects y sombras */
 	int radio;
 	struct clipped_region recorte;
+	enum corner_location esquinas;	/* copias recortadas: esquinas a redondear en la miniatura */
 };
 
 struct anim {
@@ -85,6 +86,13 @@ static struct server *g_server;
 static struct wl_list anims;		/* struct anim.link */
 static struct wl_event_source *temporizador;
 static int lento = 1;
+
+/* Copias «recortadas» (vista de áreas y de ventanas): cada buffer se recorta a la caja visible de la ventana
+ * (fuera el margen de sombra de las apps con decoración propia y los menús o emergentes abiertos), sin la
+ * sombra de la ventana (la vista pone la suya) y con las esquinas de la miniatura redondeadas. */
+static bool recortar;
+static struct wlr_box caja_recorte;
+#define RADIO_MINI 10
 
 static int64_t
 ahora_ms(void)
@@ -159,13 +167,39 @@ capturar_nodo(struct anim *a, struct wlr_scene_node *node, int x, int y, bool ra
 		if (e.w <= 0 || e.h <= 0) {
 			return;
 		}
+		struct wlr_fbox fuente = src->src_box;
+		if (wlr_fbox_empty(&fuente)) {
+			fuente = (struct wlr_fbox){ 0, 0, src->buffer->width, src->buffer->height };
+		}
+		if (recortar) {
+			struct wlr_box r = { e.x, e.y, e.w, e.h }, i;
+			if (!wlr_box_intersection(&i, &r, &caja_recorte)) {
+				return;		/* fuera de la ventana (menú, emergente): no va en la miniatura */
+			}
+			if (src->transform == WL_OUTPUT_TRANSFORM_NORMAL
+					&& (i.x != r.x || i.y != r.y || i.width != r.width || i.height != r.height)) {
+				double kx = fuente.width / r.width, ky = fuente.height / r.height;
+				fuente = (struct wlr_fbox){ fuente.x + (i.x - r.x) * kx, fuente.y + (i.y - r.y) * ky,
+					i.width * kx, i.height * ky };
+				e.x = i.x; e.y = i.y; e.w = i.width; e.h = i.height;
+			}
+			/* esquinas de la miniatura: las del buffer que toca el borde de arriba o de abajo */
+			if (e.x <= caja_recorte.x + 1 && e.x + e.w >= caja_recorte.x + caja_recorte.width - 1) {
+				if (e.y <= caja_recorte.y + 1) {
+					e.esquinas |= CORNER_LOCATION_TOP;
+				}
+				if (e.y + e.h >= caja_recorte.y + caja_recorte.height - 1) {
+					e.esquinas |= CORNER_LOCATION_BOTTOM;
+				}
+			}
+		}
 		struct wlr_scene_buffer *b = wlr_scene_buffer_create(a->copia, src->buffer);
 		if (!b) {
 			return;
 		}
 		/* las copias solo se ven: el puntero las atraviesa (si no, el fundido «bloquea» el escritorio) */
 		b->point_accepts_input = copia_sin_entrada;
-		wlr_scene_buffer_set_source_box(b, &src->src_box);
+		wlr_scene_buffer_set_source_box(b, &fuente);
 		wlr_scene_buffer_set_transform(b, src->transform);
 		wlr_scene_buffer_set_filter_mode(b, src->filter_mode);
 		wlr_scene_buffer_set_corner_radius(b, src->corner_radius, src->corners);
@@ -199,6 +233,9 @@ capturar_nodo(struct anim *a, struct wlr_scene_node *node, int x, int y, bool ra
 		break;
 	}
 	case WLR_SCENE_NODE_SHADOW: {
+		if (recortar) {
+			return;		/* la vista pone su propia sombra suave a cada miniatura */
+		}
 		struct wlr_scene_shadow *src = wlr_scene_shadow_from_node(node);
 		e.w = src->width;
 		e.h = src->height;
@@ -257,7 +294,11 @@ aplicar(struct anim *a, float p)
 			struct wlr_scene_buffer *b = wlr_scene_buffer_from_node(e->node);
 			wlr_scene_buffer_set_dest_size(b, w, h);
 			wlr_scene_buffer_set_opacity(b, e->opacidad * alfa);
-			if (e->radio > 0) {
+			if (e->esquinas) {
+				int r = (int)(e->radio * sm);
+				wlr_scene_buffer_set_corner_radius(b, r > RADIO_MINI ? r : RADIO_MINI,
+					e->esquinas | (e->radio > 0 ? b->corners : 0));
+			} else if (e->radio > 0) {
 				wlr_scene_buffer_set_corner_radius(b, (int)(e->radio * sm), b->corners);
 			}
 			break;
@@ -770,6 +811,16 @@ nel_anim_init(struct server *server)
 }
 
 /* ---------- copias reutilizables (vista de áreas) ---------- */
+
+struct nel_copia *
+nel_copia_crear_recortada(struct wlr_scene_tree *padre, struct wlr_scene_node *real, struct wlr_box base)
+{
+	recortar = true;
+	caja_recorte = base;
+	struct nel_copia *c = nel_copia_crear(padre, real, base);
+	recortar = false;
+	return c;
+}
 
 struct nel_copia *
 nel_copia_crear(struct wlr_scene_tree *padre, struct wlr_scene_node *real, struct wlr_box base)

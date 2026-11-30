@@ -28,6 +28,10 @@ float nel_interpolar(float t);
 /* Copias de ventanas reutilizables (las usa la vista de áreas) */
 struct nel_copia;
 struct wlr_scene_tree;
+/* como nel_copia_crear, pero recortada a «base» (sin margen de sombra, emergentes ni sombra) y con
+ * esquinas redondeadas: para las miniaturas de la vista de áreas y de ventanas */
+struct nel_copia *nel_copia_crear_recortada(struct wlr_scene_tree *padre, struct wlr_scene_node *real,
+	struct wlr_box base);
 struct nel_copia *nel_copia_crear(struct wlr_scene_tree *padre, struct wlr_scene_node *real,
 	struct wlr_box base);
 bool nel_copia_vacia(struct nel_copia *c);
