@@ -1129,6 +1129,8 @@ entry(xmlNode *node, char *nodename, char *content, struct parser_state *state)
 		} else {
 			wlr_log(WLR_ERROR, "<nel><animations>: valor no válido «%s» (full|reduced|off)", content);
 		}
+	} else if (!strcasecmp(nodename, "topBar.blur.nel")) {
+		set_bool(content, &rc.nel_blur_barra);
 	} else if (!strcasecmp(nodename, "passes.blur.nel")) {
 		rc.nel_blur_passes = MAX(0, MIN(atoi(content), 8));
 	} else if (!strcasecmp(nodename, "radius.blur.nel")) {
@@ -1490,6 +1492,7 @@ rcxml_init(void)
 	rc.nel_shadows = -1;
 	rc.nel_round_maximized = false;
 	rc.nel_blur_mode = 1;
+	rc.nel_blur_barra = false;
 	rc.nel_blur_passes = 2;
 	rc.nel_blur_radius = 5;
 	rc.nel_blur_saturation = 1.15f;
