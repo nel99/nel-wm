@@ -1129,7 +1129,7 @@ entry(xmlNode *node, char *nodename, char *content, struct parser_state *state)
 		} else {
 			wlr_log(WLR_ERROR, "<nel><animations>: valor no válido «%s» (full|reduced|off)", content);
 		}
-	} else if (!strcasecmp(nodename, "topBar.blur.nel")) {
+	} else if (!strcasecmp(nodename, "bars.blur.nel")) {
 		set_bool(content, &rc.nel_blur_barra);
 	} else if (!strcasecmp(nodename, "passes.blur.nel")) {
 		rc.nel_blur_passes = MAX(0, MIN(atoi(content), 8));

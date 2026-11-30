@@ -184,12 +184,10 @@ blur_buffer(struct wlr_scene_buffer *buffer, int sx, int sy, void *data)
 	}
 
 	int modo = nel_blur_mode();
-	/* <blur topBar="yes">: la barra de arriba (waybar anclada arriba) siempre con blur ligero,
-	 * aunque el resto esté sin blur (salvo con la batería baja: entonces nada) */
+	/* <blur bars="yes">: las barras de Nel (waybar: barra de arriba, dock de Cristal...) siempre con
+	 * blur ligero, aunque el resto esté sin blur (salvo con la batería baja: entonces nada) */
 	if (ls && modo == 0 && rc.nel_blur_barra && !por_bateria && ls->namespace
-			&& !strcmp(ls->namespace, "waybar")
-			&& (ls->current.anchor & ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP)
-			&& !(ls->current.anchor & ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM)) {
+			&& !strcmp(ls->namespace, "waybar")) {
 		modo = 1;
 	}
 	bool activo = quiere && modo > 0;
