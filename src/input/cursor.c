@@ -7,6 +7,7 @@
 #include <wlr/types/wlr_cursor_shape_v1.h>
 #include <wlr/types/wlr_primary_selection.h>
 #include <wlr/util/region.h>
+#include "nel-modos.h"
 #include "action.h"
 #include "common/macros.h"
 #include "common/mem.h"
@@ -584,6 +585,8 @@ cursor_process_motion(struct server *server, uint32_t time, double *sx, double *
 	if (nel_vista_movimiento(server)) {
 		return false;
 	}
+	/* Nel WM: modo Bordes, la ventana del borde asoma */
+	nel_modos_movimiento(server);
 	/* If the mode is non-passthrough, delegate to those functions. */
 	if (server->input_mode == LAB_INPUT_STATE_MOVE) {
 		process_cursor_move(server, time);
@@ -1026,6 +1029,10 @@ cursor_process_button_press(struct seat *seat, uint32_t button, uint32_t time_ms
 	if (nel_vista_boton(server, button, true)) {
 		return false;
 	}
+	/* Nel WM: pulsar una ventana reducida (modos Escenario, Bordes, Profundidad) la activa */
+	if (nel_modos_boton(server, button, true)) {
+		return false;
+	}
 	/* Nel WM: pulsar fuera de un panel de Nel (lanzador, agenda…) lo cierra */
 	nel_paneles_clic(server);
 	struct cursor_context ctx = get_cursor_context(server);
@@ -1108,6 +1115,9 @@ cursor_process_button_release(struct seat *seat, uint32_t button,
 {
 	struct server *server = seat->server;
 	if (nel_vista_boton(server, button, false)) {
+		return false;
+	}
+	if (nel_modos_boton(server, button, false)) {
 		return false;
 	}
 	struct cursor_context ctx = get_cursor_context(server);

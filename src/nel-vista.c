@@ -35,6 +35,7 @@
 #include "nel-anim.h"
 #include "nel-areas.h"
 #include "nel-effects.h"
+#include "nel-modos.h"
 #include "nel-vista.h"
 #include "view.h"
 #include "workspaces.h"
@@ -260,6 +261,7 @@ destruir_todo(void)
 	V.encima = -1;
 	V.arrastrando = false;
 	V.fase = CERRADA;
+	nel_modos_pausar(false);
 }
 
 /* Ventanas de un área en orden de apilamiento (de abajo arriba) */
@@ -555,6 +557,8 @@ abrir(struct server *server, enum modo modo)
 	} else {
 		V.velo_alfa = 0.88f;
 	}
+	/* los modos de ventana se apartan: aquí se copian las ventanas reales tal cual */
+	nel_modos_pausar(true);
 	wl_array_init(&V.minis);
 	if (modo == MODO_VENTANAS) {
 		crear_minis_area(V.actual);

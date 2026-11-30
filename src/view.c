@@ -23,6 +23,7 @@
 #include "snap.h"
 #include "ssd.h"
 #include "nel-areas.h"
+#include "nel-modos.h"
 #include "nel-vista.h"
 #include "nel-barra.h"
 #include "nel-anim.h"
@@ -1346,6 +1347,7 @@ set_maximized(struct view *view, enum view_axis maximized)
 	wl_signal_emit_mutable(&view->events.maximized, NULL);
 	/* Nel WM: cualquier cambio de maximizado (botón, doble clic, arrastrar…) */
 	nel_barra_cambio(view->server);
+	nel_modos_cambio(view->server);	/* maximizar/restaurar: las demás se apartan o vuelven */
 
 	/*
 	 * Ensure that follow-up actions like SnapToEdge / SnapToRegion
@@ -2520,6 +2522,7 @@ view_destroy(struct view *view)
 	assert(view);
 	struct server *server = view->server;
 	nel_anim_view_destroy(view);
+	nel_modos_view_destroy(view);
 	nel_vista_view_destroy(view);
 	nel_areas_cambio(server);
 

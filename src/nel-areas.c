@@ -22,6 +22,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #include <wlr/util/log.h>
+#include "nel-modos.h"
 #include "labwc.h"
 #include "nel-anim.h"
 #include "nel-areas.h"
@@ -131,8 +132,9 @@ publicar(void *data)
 void
 nel_areas_cambio(struct server *server)
 {
-	/* Nel WM: lo que cambia las áreas puede cambiar también la barra automática */
+	/* Nel WM: lo que cambia las áreas puede cambiar también la barra automática y los modos */
 	nel_barra_cambio(server);
+	nel_modos_cambio(server);
 	if (!idle_src && ruta_estado[0]) {
 		idle_src = wl_event_loop_add_idle(server->wl_event_loop, publicar, server);
 	}
@@ -213,6 +215,7 @@ orden(struct server *server, const char *s)
 		nel_vista_cancelar();
 		nel_fundido_cancelar();
 		nel_anim_terminar_todas();
+		nel_modos_reparar();
 		wlr_log(WLR_INFO, "nel-areas: reparar (vista, fundido y animaciones cancelados)");
 		return;
 	}

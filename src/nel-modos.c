@@ -1,0 +1,757 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/*
+ * Nel WM: modos de ventana (escritorio de la demo, docs/referencia/nel-desktop-demo.html).
+ *
+ * Un modo global para todos los escritorios (orden «modo X» de nel-areas.c; lo elige la isla):
+ *   libre        como siempre, nada se mueve solo
+ *   atenuar      la activa nítida; las demás translúcidas (opacidad de sus piezas, sin desenfoque)
+ *   escenario    la activa en el centro; las demás reducidas en una columna a la izquierda
+ *   mosaico      ventanas reales repartidas sin taparse: la activa en la parte grande, las demás al lado
+ *   bordes       la activa en el centro; las demás pegadas a los bordes (asoman al pasar el puntero)
+ *   profundidad  la activa delante; las demás detrás, más pequeñas y apagadas, por orden de uso
+ *
+ * Las ventanas reducidas son copias (nel_copia, sin copiar píxeles) que no reciben el puntero: pulsarlas
+ * activa su ventana. La real se oculta mientras tanto. La activa es siempre la ventana real (se mueve y,
+ * si no cabe, se redimensiona; Mosaico redimensiona todas respetando su tamaño mínimo). Quedan fuera:
+ * maximizadas, pantalla completa, diálogos y ventanas de tamaño fijo. Si el usuario arrastra la activa,
+ * se queda donde la deja hasta que cambie el modo o se cierre. Cambiar de modo o reordenar anima las
+ * copias y la atenuación (~0,5 s); al volver a «libre», cada ventana vuelve a su sitio y tamaño.
+ */
+#define _POSIX_C_SOURCE 200809L
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+#include <linux/input-event-codes.h>
+#include <scenefx/types/wlr_scene.h>
+#include <wlr/util/log.h>
+#include "common/mem.h"
+#include "labwc.h"
+#include "nel-anim.h"
+#include "nel-areas.h"
+#include "nel-modos.h"
+#include "ssd.h"
+#include "view.h"
+#include "workspaces.h"
+
+#define DUR_MS 480
+#define ALFA_ATENUAR 0.45f
+#define MARGEN 16
+
+struct mini {
+	struct view *view;
+	struct nel_copia *copia;
+	struct wlr_box base;		/* caja real al capturar (la copia se escala desde ella) */
+	struct wlr_box desde, ahora, hacia;
+	float a_desde, a_ahora, a_hacia;
+	int orden;			/* 0 = la más cercana (la de encima entre las copias) */
+	bool usada;
+};
+
+struct pieza {			/* una pieza (buffer, rect o sombra) de una ventana real atenuada */
+	struct wl_list link;
+	struct wlr_scene_node *node;
+	struct view *view;
+	float opacidad;		/* original (buffers) */
+	float color[4];		/* original (rects y sombras) */
+	struct wl_listener destroy;
+};
+
+struct alfa_vista {
+	struct view *view;
+	float desde, ahora, hacia;
+};
+
+static struct {
+	struct server *server;
+	struct wl_event_source *idle, *timer;
+	struct wl_array minis;		/* struct mini */
+	struct wl_array alfas;		/* struct alfa_vista (Atenuar) */
+	struct wl_list piezas;		/* struct pieza */
+	struct wlr_scene_tree *raiz;	/* padre de las copias: abajo del todo en el área actual */
+	struct workspace *ws;
+	int64_t t0;
+	bool animando;
+	bool pausado;
+	bool consumir_soltar;
+	struct view *asomada;		/* Bordes: la copia bajo el puntero asoma más */
+	const char *modo;		/* el último aplicado */
+} M;
+
+static int64_t
+ahora_ms(void)
+{
+	struct timespec t;
+	clock_gettime(CLOCK_MONOTONIC, &t);
+	return (int64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000;
+}
+
+static int
+mezcla(int a, int b, float p)
+{
+	return a + (int)((float)(b - a) * p);
+}
+
+static bool
+es(const char *modo)
+{
+	return !strcmp(nel_areas_modo(), modo);
+}
+
+/* ---------------------------------------------------------------- atenuar (piezas de ventanas reales) */
+static void
+pieza_destruida(struct wl_listener *l, void *data)
+{
+	(void)data;
+	struct pieza *p = wl_container_of(l, p, destroy);
+	wl_list_remove(&p->destroy.link);
+	wl_list_remove(&p->link);
+	free(p);
+}
+
+static bool
+pieza_conocida(struct wlr_scene_node *node)
+{
+	struct pieza *p;
+	wl_list_for_each(p, &M.piezas, link) {
+		if (p->node == node) {
+			return true;
+		}
+	}
+	return false;
+}
+
+static void
+recoger_piezas(struct view *view, struct wlr_scene_node *node)
+{
+	if (node->type == WLR_SCENE_NODE_TREE) {
+		struct wlr_scene_tree *t = wlr_scene_tree_from_node(node);
+		struct wlr_scene_node *h;
+		wl_list_for_each(h, &t->children, link) {
+			recoger_piezas(view, h);
+		}
+		return;
+	}
+	if (pieza_conocida(node)) {
+		return;
+	}
+	struct pieza *p = NULL;
+	switch (node->type) {
+	case WLR_SCENE_NODE_BUFFER:
+		p = znew(*p);
+		p->opacidad = wlr_scene_buffer_from_node(node)->opacity;
+		break;
+	case WLR_SCENE_NODE_RECT:
+		p = znew(*p);
+		memcpy(p->color, wlr_scene_rect_from_node(node)->color, sizeof(p->color));
+		break;
+	case WLR_SCENE_NODE_SHADOW:
+		p = znew(*p);
+		memcpy(p->color, wlr_scene_shadow_from_node(node)->color, sizeof(p->color));
+		break;
+	default:
+		return;
+	}
+	p->node = node;
+	p->view = view;
+	p->destroy.notify = pieza_destruida;
+	wl_signal_add(&node->events.destroy, &p->destroy);
+	wl_list_insert(&M.piezas, &p->link);
+}
+
+static void
+pieza_aplicar(struct pieza *p, float alfa)
+{
+	float c[4];
+	for (int i = 0; i < 4; i++) {
+		c[i] = p->color[i] * alfa;	/* premultiplicado */
+	}
+	switch (p->node->type) {
+	case WLR_SCENE_NODE_BUFFER:
+		wlr_scene_buffer_set_opacity(wlr_scene_buffer_from_node(p->node), p->opacidad * alfa);
+		break;
+	case WLR_SCENE_NODE_RECT:
+		wlr_scene_rect_set_color(wlr_scene_rect_from_node(p->node), c);
+		break;
+	case WLR_SCENE_NODE_SHADOW:
+		wlr_scene_shadow_set_color(wlr_scene_shadow_from_node(p->node), c);
+		break;
+	default:
+		break;
+	}
+}
+
+static struct alfa_vista *
+alfa_de(struct view *view, bool crear)
+{
+	struct alfa_vista *a;
+	wl_array_for_each(a, &M.alfas) {
+		if (a->view == view) {
+			return a;
+		}
+	}
+	if (!crear) {
+		return NULL;
+	}
+	a = wl_array_add(&M.alfas, sizeof(*a));
+	if (a) {
+		*a = (struct alfa_vista){ .view = view, .desde = 1.0f, .ahora = 1.0f, .hacia = 1.0f };
+	}
+	return a;
+}
+
+/* quita de la lista la vista y devuelve sus piezas a como estaban */
+static void
+soltar_alfa(struct view *view)
+{
+	struct pieza *p, *tmp;
+	wl_list_for_each_safe(p, tmp, &M.piezas, link) {
+		if (p->view == view) {
+			pieza_aplicar(p, 1.0f);
+			wl_list_remove(&p->destroy.link);
+			wl_list_remove(&p->link);
+			free(p);
+		}
+	}
+	struct alfa_vista *a = alfa_de(view, false);
+	if (a) {
+		struct alfa_vista *ultimo = (struct alfa_vista *)((char *)M.alfas.data + M.alfas.size) - 1;
+		*a = *ultimo;
+		M.alfas.size -= sizeof(*a);
+	}
+}
+
+static void
+pintar_alfas(void)
+{
+	struct pieza *p;
+	wl_list_for_each(p, &M.piezas, link) {
+		struct alfa_vista *a = alfa_de(p->view, false);
+		pieza_aplicar(p, a ? a->ahora : 1.0f);
+	}
+}
+
+/* ---------------------------------------------------------------- copias (ventanas reducidas) */
+static struct mini *
+mini_de(struct view *view)
+{
+	struct mini *m;
+	wl_array_for_each(m, &M.minis) {
+		if (m->view == view) {
+			return m;
+		}
+	}
+	return NULL;
+}
+
+static void
+mostrar_real(struct view *view, bool si)
+{
+	wlr_scene_node_set_enabled(&view->scene_tree->node, si && view->mapped && !view->minimized);
+}
+
+static void
+mini_quitar(struct mini *m, bool mostrar)
+{
+	if (m->copia) {
+		nel_copia_destruir(m->copia);
+	}
+	if (mostrar && m->view) {
+		mostrar_real(m->view, true);
+	}
+	struct mini *ultimo = (struct mini *)((char *)M.minis.data + M.minis.size) - 1;
+	*m = *ultimo;
+	M.minis.size -= sizeof(*m);
+}
+
+static void
+quitar_minis(bool mostrar)
+{
+	while (M.minis.size) {
+		mini_quitar((struct mini *)M.minis.data, mostrar);
+	}
+	if (M.raiz) {
+		wlr_scene_node_destroy(&M.raiz->node);
+		M.raiz = NULL;
+	}
+	M.ws = NULL;
+}
+
+/* pide una copia de «view» en «hacia» con «alfa»; la real se oculta */
+static void
+mini_poner(struct view *view, struct wlr_box hacia, float alfa, int orden)
+{
+	struct mini *m = mini_de(view);
+	if (!m) {
+		struct wlr_box real = nel_anim_caja_visible(view, view->current);
+		if (real.width <= 0 || real.height <= 0 || !view->scene_tree->node.enabled) {
+			return;			/* sin imagen que copiar (aún no se ha dibujado) */
+		}
+		struct nel_copia *c = nel_copia_crear_recortada(M.raiz, &view->scene_tree->node, real);
+		if (nel_copia_vacia(c)) {
+			nel_copia_destruir(c);
+			return;
+		}
+		m = wl_array_add(&M.minis, sizeof(*m));
+		if (!m) {
+			nel_copia_destruir(c);
+			return;
+		}
+		*m = (struct mini){ .view = view, .copia = c, .base = real, .desde = real, .ahora = real,
+			.a_desde = 1.0f, .a_ahora = 1.0f };
+		mostrar_real(view, false);
+	}
+	m->desde = m->ahora;
+	m->a_desde = m->a_ahora;
+	m->hacia = hacia;
+	m->a_hacia = alfa;
+	m->orden = orden;
+	m->usada = true;
+}
+
+/* caja de una copia con la escala «s» de la ventana real, con su esquina en (x, y) */
+static struct wlr_box
+caja_escala(struct view *view, int x, int y, float s)
+{
+	struct wlr_box r = nel_anim_caja_visible(view, view->current);
+	return (struct wlr_box){ x, y, (int)(r.width * s), (int)(r.height * s) };
+}
+
+static void
+ordenar_minis(void)
+{
+	/* de la más lejana (abajo) a la más cercana (arriba); todas por debajo de las ventanas reales */
+	int n = M.minis.size / sizeof(struct mini);
+	for (int o = 64; o >= 0; o--) {
+		for (int i = 0; i < n; i++) {
+			struct mini *m = &((struct mini *)M.minis.data)[i];
+			if (m->orden == o) {
+				wlr_scene_node_raise_to_top(&nel_copia_arbol(m->copia)->node);
+			}
+		}
+	}
+}
+
+/* ---------------------------------------------------------------- animación (copias + atenuación) */
+static int
+tick(void *data)
+{
+	(void)data;
+	float lineal = (float)(ahora_ms() - M.t0) / DUR_MS;
+	float p = nel_interpolar(lineal > 1.0f ? 1.0f : lineal);
+	struct mini *m;
+	wl_array_for_each(m, &M.minis) {
+		m->ahora = (struct wlr_box){ mezcla(m->desde.x, m->hacia.x, p), mezcla(m->desde.y, m->hacia.y, p),
+			mezcla(m->desde.width, m->hacia.width, p), mezcla(m->desde.height, m->hacia.height, p) };
+		m->a_ahora = m->a_desde + (m->a_hacia - m->a_desde) * p;
+		nel_copia_colocar(m->copia, m->ahora, m->a_ahora);
+	}
+	struct alfa_vista *a;
+	wl_array_for_each(a, &M.alfas) {
+		a->ahora = a->desde + (a->hacia - a->desde) * p;
+	}
+	pintar_alfas();
+	if (lineal < 1.0f) {
+		wl_event_source_timer_update(M.timer, 8);
+		return 0;
+	}
+	M.animando = false;
+	/* las que han vuelto del todo a 1: sus piezas, como estaban */
+	bool otra = true;
+	while (otra) {
+		otra = false;
+		wl_array_for_each(a, &M.alfas) {
+			if (a->hacia >= 1.0f) {
+				soltar_alfa(a->view);
+				otra = true;
+				break;
+			}
+		}
+	}
+	return 0;
+}
+
+static void
+animar(void)
+{
+	M.t0 = ahora_ms();
+	M.animando = true;
+	wl_event_source_timer_update(M.timer, 1);
+}
+
+/* ---------------------------------------------------------------- geometría de las ventanas reales */
+static bool
+fuera_de_modo(struct view *view)
+{
+	return view->maximized != VIEW_AXIS_NONE || view->fullscreen
+		|| view_contains_window_type(view, NET_WM_WINDOW_TYPE_DIALOG)
+		|| view_is_always_on_top(view) || view->visible_on_all_workspaces;
+}
+
+/* mueve/redimensiona la real para que su caja VISIBLE (con decoración) sea «caja» */
+static void
+real_a(struct view *view, struct wlr_box caja, bool respetar_min)
+{
+	if (view->nel_modo.libre) {
+		return;			/* la ha colocado el usuario en este modo */
+	}
+	if (!view->nel_modo.guardada) {
+		view->nel_modo.orig = view->pending;
+		view->nel_modo.guardada = true;
+	}
+	struct border b = ssd_thickness(view);
+	struct wlr_box g = { caja.x + b.left, caja.y + b.top,
+		caja.width - b.left - b.right, caja.height - b.top - b.bottom };
+	if (respetar_min) {
+		struct view_size_hints h = view_get_size_hints(view);
+		g.width = g.width < h.min_width ? h.min_width : g.width;
+		g.height = g.height < h.min_height ? h.min_height : g.height;
+	}
+	if (g.width < 80 || g.height < 60) {
+		return;
+	}
+	if (g.x != view->pending.x || g.y != view->pending.y || g.width != view->pending.width
+			|| g.height != view->pending.height) {
+		view_move_resize(view, g);
+	}
+}
+
+/* centra la real en «zona»; solo se encoge si no cabe (nunca se agranda) */
+static void
+real_centrar(struct view *view, struct wlr_box zona)
+{
+	struct wlr_box r = nel_anim_caja_visible(view, view->pending);
+	int w = r.width < zona.width ? r.width : zona.width;
+	int h = r.height < zona.height ? r.height : zona.height;
+	real_a(view, (struct wlr_box){ zona.x + (zona.width - w) / 2, zona.y + (zona.height - h) / 2, w, h }, true);
+}
+
+static void
+devolver_geometria(struct view *view)
+{
+	if (view->nel_modo.guardada) {
+		view->nel_modo.guardada = false;
+		if (!fuera_de_modo(view) && view->mapped) {
+			view_move_resize(view, view->nel_modo.orig);
+		}
+	}
+	view->nel_modo.libre = false;
+}
+
+/* ---------------------------------------------------------------- colocar según el modo */
+static void
+colocar(void *data)
+{
+	(void)data;
+	M.idle = NULL;
+	struct server *server = M.server;
+	if (M.pausado) {
+		return;
+	}
+	const char *modo = nel_areas_modo();
+	bool cambio_modo = M.modo != modo;
+	struct view *v;
+	if (cambio_modo) {
+		/* al cambiar de modo, cada ventana vuelve a su sitio de antes (y deja de estar «libre») */
+		wl_list_for_each(v, &server->views, link) {
+			devolver_geometria(v);
+		}
+		M.modo = modo;
+	}
+	struct workspace *ws = server->workspaces.current;
+	if (M.ws != ws || es("libre") || es("atenuar") || es("mosaico")) {
+		/* sin copias: fuera las de antes (si cambió el área, sin animar) */
+		quitar_minis(true);
+	}
+	if (!M.raiz && (es("escenario") || es("bordes") || es("profundidad"))) {
+		M.raiz = wlr_scene_tree_create(ws->tree);
+		wlr_scene_node_lower_to_bottom(&M.raiz->node);
+		M.ws = ws;
+	}
+
+	/* ventanas que entran en la distribución, de la más reciente a la más antigua */
+	struct view *vs[64];
+	int n = 0;
+	wl_list_for_each(v, &server->views, link) {
+		if (v->workspace == ws && v->mapped && !v->minimized && !fuera_de_modo(v) && n < 64) {
+			vs[n++] = v;
+		}
+	}
+	struct view *activa = server->active_view;
+	bool activa_dentro = false;
+	for (int i = 0; i < n; i++) {
+		if (vs[i] == activa) {
+			activa_dentro = true;
+			/* la activa primero */
+			for (int k = i; k > 0; k--) {
+				vs[k] = vs[k - 1];
+			}
+			vs[0] = activa;
+			break;
+		}
+	}
+	if (!activa_dentro && n) {
+		activa = vs[0];
+	}
+
+	/* zona útil (sin barras) de la salida de la activa */
+	struct output *out = activa && activa->output ? activa->output : output_nearest_to_cursor(server);
+	struct wlr_box z = out ? output_usable_area_in_layout_coords(out) : (struct wlr_box){ 0, 0, 1280, 720 };
+	z.x += MARGEN; z.y += MARGEN; z.width -= 2 * MARGEN; z.height -= 2 * MARGEN;
+
+	struct mini *m;
+	wl_array_for_each(m, &M.minis) {
+		m->usada = false;
+	}
+
+	/* Atenuar: la activa a 1; las demás de esta área, translúcidas */
+	struct alfa_vista *a;
+	wl_array_for_each(a, &M.alfas) {
+		a->desde = a->ahora;
+		a->hacia = 1.0f;
+	}
+	if (es("atenuar")) {
+		for (int i = 1; i < n; i++) {
+			recoger_piezas(vs[i], &vs[i]->scene_tree->node);
+			a = alfa_de(vs[i], true);
+			if (a) {
+				a->desde = a->ahora;
+				a->hacia = ALFA_ATENUAR;
+			}
+		}
+	}
+
+	if (n && es("mosaico")) {
+		/* reales repartidas sin taparse: la activa en la parte grande, las demás en una columna */
+		if (n == 1) {
+			real_centrar(vs[0], z);
+		} else {
+			int col = (int)(z.width * 0.34f), hueco = 14;
+			real_a(vs[0], (struct wlr_box){ z.x, z.y, z.width - col - hueco, z.height }, true);
+			int hh = (z.height - (n - 2) * hueco) / (n - 1);
+			for (int i = 1; i < n; i++) {
+				real_a(vs[i], (struct wlr_box){ z.x + z.width - col, z.y + (i - 1) * (hh + hueco), col, hh },
+					true);
+			}
+		}
+	} else if (n && es("escenario")) {
+		int col = n > 1 ? (z.width * 0.2f < 220 ? (int)(z.width * 0.2f) : 220) : 0;
+		real_centrar(vs[0], (struct wlr_box){ z.x + col + 24, z.y, z.width - col - 24, z.height });
+		int otros = n - 1, hueco = 10;
+		int hh = otros ? (z.height - (otros - 1) * hueco) / otros : 0;
+		hh = hh > 170 ? 170 : hh;
+		for (int i = 1; i < n; i++) {
+			struct wlr_box r = nel_anim_caja_visible(vs[i], vs[i]->current);
+			float s = r.width > 0 && r.height > 0 ? (float)col / r.width : 0.2f;
+			float s2 = r.height > 0 ? (float)hh / r.height : s;
+			s = s < s2 ? s : s2;
+			struct wlr_box c = caja_escala(vs[i], z.x, 0, s);
+			c.y = z.y + (i - 1) * (hh + hueco) + (hh - c.height) / 2;
+			c.x = z.x + (col - c.width) / 2;
+			mini_poner(vs[i], c, 0.96f, i);
+		}
+	} else if (n && es("bordes")) {
+		real_centrar(vs[0], (struct wlr_box){ z.x + (int)(z.width * 0.14f), z.y, (int)(z.width * 0.72f), z.height });
+		static const float alto[3] = { 0.06f, 0.5f, 0.28f };
+		for (int i = 1; i < n; i++) {
+			struct wlr_box r = nel_anim_caja_visible(vs[i], vs[i]->current);
+			float s = r.height > 0 ? (z.height * 0.42f) / r.height : 0.4f;
+			s = s > 0.55f ? 0.55f : s;
+			struct wlr_box c = caja_escala(vs[i], 0, 0, s);
+			int tira = 64, asoma = vs[i] == M.asomada ? (int)(c.width * 0.55f) : 0;
+			bool izq = (i - 1) % 2 == 0;
+			struct wlr_box pant = out ? output_usable_area_in_layout_coords(out) : z;
+			c.x = izq ? pant.x - c.width + tira + asoma : pant.x + pant.width - tira - asoma;
+			c.y = z.y + (int)(alto[(i - 1) % 3] * (z.height - c.height));
+			mini_poner(vs[i], c, 1.0f, i);
+		}
+	} else if (n && es("profundidad")) {
+		static const int abanico[4] = { 0, 40, -40, 70 };
+		/* la misma vertical que las de detrás (centradas y 34 px más abajo): así asoman por arriba */
+		struct wlr_box zona = { z.x + (int)(z.width * 0.15f), z.y + 34 + (int)(z.height * 0.14f),
+			(int)(z.width * 0.7f), (int)(z.height * 0.72f) };
+		real_centrar(vs[0], zona);
+		for (int i = 1; i < n && i <= 4; i++) {
+			struct wlr_box r = nel_anim_caja_visible(vs[i], vs[i]->current);
+			float s = 1.0f;
+			if (r.width > 0 && r.height > 0) {
+				float sw = (z.width * 0.7f) / r.width, sh = (z.height * 0.72f) / r.height;
+				s = sw < sh ? sw : sh;
+				s = s > 1.0f ? 1.0f : s;
+			}
+			s *= 1.0f - 0.08f * i;
+			struct wlr_box c = caja_escala(vs[i], 0, 0, s);
+			c.x = z.x + (z.width - c.width) / 2 + abanico[i % 4];
+			c.y = z.y + (z.height - c.height) / 2 + 34 - i * 40;
+			float alfa = 1.0f - 0.14f * i;
+			mini_poner(vs[i], c, alfa < 0.35f ? 0.35f : alfa, i);
+		}
+		/* las más antiguas no se ven (se llega a ellas con la barra o Super+Tab) */
+		for (int i = 5; i < n; i++) {
+			mini_poner(vs[i], caja_escala(vs[i], z.x + z.width / 2, z.y, 0.3f), 0.0f, 9);
+		}
+	}
+
+	/* la activa (y lo que está fuera del modo) se ve siempre como ventana real */
+	if (activa) {
+		struct mini *ma = mini_de(activa);
+		if (ma) {
+			mini_quitar(ma, true);
+		}
+		mostrar_real(activa, true);
+	}
+	/* copias que ya no hacen falta (cerrada, minimizada, ahora activa…) */
+	bool otra = true;
+	while (otra) {
+		otra = false;
+		wl_array_for_each(m, &M.minis) {
+			if (!m->usada) {
+				mini_quitar(m, true);
+				otra = true;
+				break;
+			}
+		}
+	}
+	ordenar_minis();
+	animar();
+}
+
+void
+nel_modos_cambio(struct server *server)
+{
+	if (!M.server) {
+		return;
+	}
+	if (!M.idle) {
+		M.idle = wl_event_loop_add_idle(server->wl_event_loop, colocar, NULL);
+	}
+}
+
+/* ---------------------------------------------------------------- entrada */
+static struct mini *
+mini_en(double x, double y)
+{
+	struct mini *mejor = NULL;
+	struct mini *m;
+	wl_array_for_each(m, &M.minis) {
+		if (m->a_ahora > 0.05f && x >= m->ahora.x && x < m->ahora.x + m->ahora.width
+				&& y >= m->ahora.y && y < m->ahora.y + m->ahora.height
+				&& (!mejor || m->orden < mejor->orden)) {
+			mejor = m;
+		}
+	}
+	return mejor;
+}
+
+bool
+nel_modos_boton(struct server *server, uint32_t boton, bool pulsado)
+{
+	if (!pulsado) {
+		bool c = M.consumir_soltar;
+		M.consumir_soltar = false;
+		return c;
+	}
+	if (M.pausado || boton != BTN_LEFT || !M.minis.size) {
+		return false;
+	}
+	/* una ventana real encima (la activa) manda: solo se activan copias que no estén tapadas */
+	double x = server->seat.cursor->x, y = server->seat.cursor->y;
+	struct mini *m = mini_en(x, y);
+	if (!m) {
+		return false;
+	}
+	struct view *activa = server->active_view;
+	if (activa && activa->scene_tree->node.enabled) {
+		struct wlr_box r = nel_anim_caja_visible(activa, activa->current);
+		if (x >= r.x && x < r.x + r.width && y >= r.y && y < r.y + r.height) {
+			return false;
+		}
+	}
+	struct view *view = m->view;
+	desktop_focus_view(view, /* raise */ true);
+	M.consumir_soltar = true;
+	return true;
+}
+
+void
+nel_modos_movimiento(struct server *server)
+{
+	if (M.pausado || !es("bordes") || !M.minis.size) {
+		return;
+	}
+	struct mini *m = mini_en(server->seat.cursor->x, server->seat.cursor->y);
+	struct view *v = m ? m->view : NULL;
+	if (v != M.asomada) {
+		M.asomada = v;
+		nel_modos_cambio(server);
+	}
+}
+
+/* ---------------------------------------------------------------- otros módulos */
+void
+nel_modos_pausar(bool pausar)
+{
+	if (!M.server || M.pausado == pausar) {
+		return;
+	}
+	M.pausado = pausar;
+	if (pausar) {
+		/* la vista de áreas/ventanas copia las ventanas reales: que se vean todas, sin atenuar */
+		quitar_minis(true);
+		while (M.alfas.size) {
+			soltar_alfa(((struct alfa_vista *)M.alfas.data)->view);
+		}
+	} else {
+		nel_modos_cambio(M.server);
+	}
+}
+
+void
+nel_modos_reparar(void)
+{
+	if (!M.server) {
+		return;
+	}
+	quitar_minis(true);
+	while (M.alfas.size) {
+		soltar_alfa(((struct alfa_vista *)M.alfas.data)->view);
+	}
+	M.pausado = false;
+	nel_modos_cambio(M.server);
+}
+
+void
+nel_modos_arrastrada(struct view *view)
+{
+	/* el usuario ha movido la activa en un modo que coloca ventanas: se queda donde la deja */
+	if (M.server && !es("libre") && !es("atenuar") && view == M.server->active_view) {
+		view->nel_modo.libre = true;
+	}
+}
+
+void
+nel_modos_view_destroy(struct view *view)
+{
+	if (!M.server) {
+		return;
+	}
+	struct mini *m = mini_de(view);
+	if (m) {
+		m->view = NULL;
+		mini_quitar(m, false);
+	}
+	soltar_alfa(view);
+	if (M.asomada == view) {
+		M.asomada = NULL;
+	}
+}
+
+void
+nel_modos_init(struct server *server)
+{
+	M.server = server;
+	wl_array_init(&M.minis);
+	wl_array_init(&M.alfas);
+	wl_list_init(&M.piezas);
+	M.modo = nel_areas_modo();
+	M.timer = wl_event_loop_add_timer(server->wl_event_loop, tick, NULL);
+}

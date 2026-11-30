@@ -284,6 +284,13 @@ struct view {
 		struct wl_signal fullscreened;
 		struct wl_signal activated;     /* bool *activated */
 	} events;
+
+	/* Nel WM: modos de ventana (nel-modos.c) */
+	struct {
+		bool guardada;		/* orig = geometría de antes de que un modo la cambiara */
+		bool libre;		/* la ha colocado el usuario en este modo: no se mueve sola */
+		struct wlr_box orig;
+	} nel_modo;
 };
 
 struct view_query {

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 #include <assert.h>
+#include "nel-modos.h"
 #include "edges.h"
 #include "input/keyboard.h"
 #include "labwc.h"
@@ -265,6 +266,7 @@ interactive_finish(struct view *view)
 		if (!snap_to_region(view)) {
 			snap_to_edge(view);
 		}
+		nel_modos_arrastrada(view);	/* Nel WM: se queda donde la deja el usuario */
 	}
 
 	interactive_cancel(view);
