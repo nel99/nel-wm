@@ -115,6 +115,13 @@ static void
 orden(struct server *server, const char *s)
 {
 	int n;
+	if (!strncmp(s, "reparar", 7)) {
+		/* modo seguro (nel estilo --reparar): nada de Nel WM tapando el escritorio */
+		nel_vista_cancelar();
+		nel_fundido_cancelar();
+		wlr_log(WLR_INFO, "nel-areas: reparar (vista y fundido cancelados)");
+		return;
+	}
 	if (sscanf(s, "fundido %d", &n) == 1) {
 		nel_fundido(server, n);
 		return;

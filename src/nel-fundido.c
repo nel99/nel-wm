@@ -135,6 +135,12 @@ nel_fundido(struct server *server, int espera_ms)
 }
 
 void
+nel_fundido_cancelar(void)
+{
+	terminar();
+}
+
+void
 nel_fundido_init(struct server *server)
 {
 	F.server = server;
