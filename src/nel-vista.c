@@ -61,6 +61,7 @@ struct baldosa {
 	struct workspace *ws;
 	struct wlr_box caja;
 	struct wlr_scene_rect *marco, *fondo;
+	struct wlr_scene_rect *atenuar;	/* velo oscuro encima de las áreas no elegidas */
 	struct scaled_font_buffer *nombre;
 };
 
@@ -78,6 +79,7 @@ static struct {
 	struct baldosa b[MAX_AREAS];
 	int n;
 	int actual;		/* área actual al abrir */
+	int sel;		/* área elegida (puntero o teclado): resaltada; el resto, atenuadas */
 	int destino;		/* área a la que se vuelve al cerrar */
 	struct view *enfocar;	/* ventana a poner delante al cerrar */
 	struct wl_array minis;	/* struct mini */
@@ -148,7 +150,9 @@ color_alfa(struct wlr_scene_rect *r, float base[4], float alfa)
 
 static float COL_VELO[4] = { 0, 0, 0, 0.35f };
 static float COL_FONDO[4] = { 0.10f, 0.10f, 0.10f, 0.10f };
-static float COL_MARCO[4] = { 0.85f, 0.85f, 0.85f, 0.85f };
+static float COL_FONDO_SEL[4] = { 0.16f, 0.16f, 0.16f, 0.16f };	/* brillo de la elegida (premultiplicado) */
+static float COL_ACTUAL[4] = { 0.40f, 0.40f, 0.40f, 0.40f };	/* marco tenue del área actual */
+static float COL_ATENUAR[4] = { 0, 0, 0, 0.45f };
 
 /* p: 0 = pantalla normal, 1 = vista abierta (para el área «foco» de la animación) */
 static void
@@ -184,10 +188,19 @@ dibujar(float p)
 	}
 	color_alfa(V.velo, COL_VELO, p * V.velo_alfa / COL_VELO[3]);
 	for (int i = 0; i < V.n; i++) {
-		color_alfa(V.b[i].fondo, COL_FONDO, p);
-		color_alfa(V.b[i].marco, COL_MARCO, i == V.actual ? p : 0.0f);
+		bool sel = i == V.sel;
+		color_alfa(V.b[i].fondo, sel ? COL_FONDO_SEL : COL_FONDO, p);
+		/* elegida: marco blanco de 4 px; actual (si no es la elegida): marco tenue; resto: nada */
+		if (sel) {
+			color_alfa(V.b[i].marco, BLANCO, p);
+		} else {
+			color_alfa(V.b[i].marco, COL_ACTUAL, i == V.actual ? p : 0.0f);
+		}
+		if (V.b[i].atenuar) {
+			color_alfa(V.b[i].atenuar, COL_ATENUAR, sel ? 0.0f : p);
+		}
 		if (V.b[i].nombre && V.b[i].nombre->scene_buffer) {
-			wlr_scene_buffer_set_opacity(V.b[i].nombre->scene_buffer, p);
+			wlr_scene_buffer_set_opacity(V.b[i].nombre->scene_buffer, sel ? p : 0.55f * p);
 		}
 	}
 	int foco = V.fase == CERRANDO ? V.destino : V.actual;
@@ -302,7 +315,7 @@ maquetar(void)
 		int c = i % cols, f = i / cols;
 		struct baldosa *b = &V.b[i];
 		b->caja = (struct wlr_box){ x0 + c * (tw + hueco), y0 + f * (th + nombre + hueco), tw, th };
-		int borde = 3;
+		int borde = 4;
 		b->marco = wlr_scene_rect_create(V.raiz, tw + 2 * borde, th + 2 * borde, TRANSPARENTE);
 		wlr_scene_node_set_position(&b->marco->node, b->caja.x - borde, b->caja.y - borde);
 		wlr_scene_rect_set_corner_radius(b->marco, 16 + borde, CORNER_LOCATION_ALL);
@@ -313,12 +326,26 @@ maquetar(void)
 		b->fondo = wlr_scene_rect_create(V.raiz, tw, th, TRANSPARENTE);
 		wlr_scene_node_set_position(&b->fondo->node, b->caja.x, b->caja.y);
 		wlr_scene_rect_set_corner_radius(b->fondo, 16, CORNER_LOCATION_ALL);
+		b->atenuar = wlr_scene_rect_create(V.raiz, tw, th, TRANSPARENTE);
+		wlr_scene_node_set_position(&b->atenuar->node, b->caja.x, b->caja.y);
+		wlr_scene_rect_set_corner_radius(b->atenuar, 16, CORNER_LOCATION_ALL);
 		b->nombre = scaled_font_buffer_create(V.raiz);
 		if (b->nombre) {
 			const char *txt = b->ws->name ? b->ws->name : "";
 			scaled_font_buffer_update(b->nombre, txt, tw, &rc.font_osd, BLANCO, TRANSPARENTE);
 			wlr_scene_node_set_position(&b->nombre->scene_buffer->node,
 				b->caja.x + (tw - b->nombre->width) / 2, b->caja.y + th + 8);
+		}
+	}
+}
+
+/* el velo de las áreas no elegidas va encima de sus miniaturas */
+static void
+subir_atenuar(void)
+{
+	for (int i = 0; i < V.n; i++) {
+		if (V.b[i].atenuar) {
+			wlr_scene_node_raise_to_top(&V.b[i].atenuar->node);
 		}
 	}
 }
@@ -489,12 +516,14 @@ abrir(struct server *server, enum modo modo)
 	} else {
 		maquetar();
 		crear_minis();
+		subir_atenuar();
 	}
 	ventanas_reales(false);
 	/* el puntero deja de estar sobre las aplicaciones */
 	wlr_seat_pointer_notify_clear_focus(server->seat.seat);
 	cursor_set(&server->seat, LAB_CURSOR_DEFAULT);
 	V.destino = V.actual;
+	V.sel = V.actual;		/* al entrar, la elegida es el área actual */
 	V.enfocar = NULL;
 	V.pulsada = -1;
 	V.fase = rc.nel_anim > 0 ? ABRIENDO : ABIERTA;
@@ -599,6 +628,7 @@ rehacer_minis(void)
 	wl_array_release(&V.minis);
 	wl_array_init(&V.minis);
 	crear_minis();
+	subir_atenuar();
 	dibujar(1.0f);
 }
 
@@ -644,6 +674,13 @@ nel_vista_movimiento(struct server *server)
 			dibujar(1.0f);
 		}
 		return true;
+	}
+	if (V.fase == ABIERTA && V.pulsada < 0) {
+		int b = baldosa_en(x, y);
+		if (b >= 0 && b != V.sel) {
+			V.sel = b;
+			dibujar(1.0f);
+		}
 	}
 	if (V.fase != ABIERTA || V.pulsada < 0) {
 		return true;
@@ -731,8 +768,36 @@ nel_vista_tecla(struct server *server, xkb_keysym_t sym, bool pulsado)
 	if (V.fase == CERRADA) {
 		return false;
 	}
-	if (pulsado && sym == XKB_KEY_Escape) {
+	if (!pulsado) {
+		return true;
+	}
+	if (sym == XKB_KEY_Escape) {
 		cerrar_hacia(V.actual, NULL);
+		return true;
+	}
+	if (V.modo != MODO_AREAS || V.fase != ABIERTA) {
+		return true;
+	}
+	int cols = 2, s = V.sel;
+	switch (sym) {
+	case XKB_KEY_Left: s = s - 1; break;
+	case XKB_KEY_Right: case XKB_KEY_Tab: s = s + 1; break;
+	case XKB_KEY_ISO_Left_Tab: s = s - 1; break;
+	case XKB_KEY_Up: s = s - cols; break;
+	case XKB_KEY_Down: s = s + cols; break;
+	case XKB_KEY_Return: case XKB_KEY_KP_Enter: case XKB_KEY_space:
+		cerrar_hacia(V.sel, NULL);
+		return true;
+	default:
+		if (sym >= XKB_KEY_1 && sym <= XKB_KEY_9 && (int)(sym - XKB_KEY_1) < V.n) {
+			cerrar_hacia((int)(sym - XKB_KEY_1), NULL);
+		}
+		return true;
+	}
+	s = (s % V.n + V.n) % V.n;
+	if (s != V.sel) {
+		V.sel = s;
+		dibujar(1.0f);
 	}
 	return true;	/* con la vista abierta, el teclado no llega a las aplicaciones */
 }
