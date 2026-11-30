@@ -3,6 +3,7 @@
 #include "edges.h"
 #include "input/keyboard.h"
 #include "labwc.h"
+#include "nel-areas.h"
 #include "regions.h"
 #include "resize-indicator.h"
 #include "snap.h"
@@ -137,6 +138,8 @@ interactive_begin(struct view *view, enum input_mode mode, uint32_t edges)
 	server->resize_edges = edges;
 
 	seat_focus_override_begin(seat, mode, cursor_shape);
+	/* Nel WM: «arrastrando» en el estado (la isla no se abre sola mientras tanto) */
+	nel_areas_cambio(server);
 
 	/*
 	 * Un-tile maximized/tiled view immediately if <unSnapThreshold> is
@@ -287,4 +290,5 @@ interactive_cancel(struct view *view)
 
 	/* Restore keyboard/pointer focus */
 	seat_focus_override_end(&view->server->seat);
+	nel_areas_cambio(view->server);
 }

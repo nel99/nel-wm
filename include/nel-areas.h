@@ -8,6 +8,8 @@ struct server;
 void nel_areas_init(struct server *server);
 /* Algo cambió (área actual, ventanas): publicar el estado (agrupado en un idle) */
 void nel_areas_cambio(struct server *server);
+/* Modo de ventanas actual («libre», «atenuar», …; lo cambia la orden «modo X») */
+const char *nel_areas_modo(void);
 /* Al salir: borra la tubería y el fichero de estado */
 void nel_areas_fin(void);
 

@@ -1753,6 +1753,7 @@ view_set_fullscreen(struct view *view, bool fullscreen)
 	}
 	set_adaptive_sync_fullscreen(view);
 	nel_barra_cambio(view->server);
+	nel_areas_cambio(view->server);       /* «pantalla_completa» en el estado */
 }
 
 static bool

@@ -7,6 +7,9 @@
  *          (actual empieza en 1; ventanas = mapeadas + minimizadas de cada área)
  * Órdenes: $XDG_RUNTIME_DIR/nel/nel-wm-$WAYLAND_DISPLAY.fifo, una por línea:
  *          «area N» (1…total) → cambia a esa área (con la animación de deslizamiento)
+ *          «modo X» (libre, atenuar, escenario, mosaico, bordes, profundidad) → modo de ventanas, global
+ *          El estado también dice el modo, si se arrastra/redimensiona una ventana («interactivo», para
+ *          que la isla no se abra sola) y si hay una ventana a pantalla completa en el área actual.
  * Ambos en el directorio de ejecución del usuario (0700): solo accesibles para él.
  */
 #define _POSIX_C_SOURCE 200809L
@@ -35,6 +38,14 @@ static struct wl_event_source *fifo_src;
 static struct wl_event_source *idle_src;
 static char linea[256];
 static size_t linea_len;
+static const char *const MODOS[] = {"libre", "atenuar", "escenario", "mosaico", "bordes", "profundidad", NULL};
+static const char *modo_actual = "libre";
+
+const char *
+nel_areas_modo(void)
+{
+	return modo_actual;
+}
 
 static void
 escribir_json_texto(FILE *f, const char *s)
@@ -98,7 +109,21 @@ publicar(void *data)
 	escribir_json_texto(f, av ? view_get_string_prop(av, "app_id") : "");
 	fputs(", \"titulo\": ", f);
 	escribir_json_texto(f, av ? view_get_string_prop(av, "title") : "");
-	fputs("}}\n", f);
+	fputs("}, \"modo\": ", f);
+	escribir_json_texto(f, modo_actual);
+	/* arrastrando o redimensionando una ventana: la isla no se abre sola al pasar por encima */
+	bool interactivo = server->input_mode == LAB_INPUT_STATE_MOVE
+		|| server->input_mode == LAB_INPUT_STATE_RESIZE;
+	bool completa = false;
+	struct view *v;
+	wl_list_for_each(v, &server->views, link) {
+		if (v->mapped && v->fullscreen && v->workspace == server->workspaces.current) {
+			completa = true;
+			break;
+		}
+	}
+	fprintf(f, ", \"interactivo\": %s, \"pantalla_completa\": %s}\n",
+		interactivo ? "true" : "false", completa ? "true" : "false");
 	fclose(f);
 	rename(tmp, ruta_estado);
 }
@@ -197,6 +222,20 @@ orden(struct server *server, const char *s)
 	}
 	if (sscanf(s, "fundido %d", &n) == 1) {
 		nel_fundido(server, n);
+		return;
+	}
+	if (!strncmp(s, "modo ", 5)) {
+		for (int k = 0; MODOS[k]; k++) {
+			if (!strcmp(s + 5, MODOS[k])) {
+				if (strcmp(modo_actual, MODOS[k])) {
+					modo_actual = MODOS[k];
+					wlr_log(WLR_INFO, "nel-areas: modo de ventanas «%s»", modo_actual);
+				}
+				nel_areas_cambio(server);
+				return;
+			}
+		}
+		wlr_log(WLR_INFO, "nel-areas: modo desconocido «%s»", s + 5);
 		return;
 	}
 	if (!strncmp(s, "ventanas", 8)) {
