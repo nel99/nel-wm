@@ -42,6 +42,8 @@ void nel_copia_destruir(struct nel_copia *c);
 void nel_anim_init(struct server *server);
 
 /* Ventanas */
+/* termina al instante todas las animaciones en curso (orden «reparar») */
+void nel_anim_terminar_todas(void);
 void nel_anim_view_map(struct view *view);
 void nel_anim_view_unmap(struct view *view);
 void nel_anim_view_maximize(struct view *view, struct wlr_box antes);

@@ -20,6 +20,7 @@
 #include <unistd.h>
 #include <wlr/util/log.h>
 #include "labwc.h"
+#include "nel-anim.h"
 #include "nel-areas.h"
 #include "nel-barra.h"
 #include "nel-vista.h"
@@ -186,7 +187,8 @@ orden(struct server *server, const char *s)
 		/* modo seguro (nel estilo --reparar): nada de Nel WM tapando el escritorio */
 		nel_vista_cancelar();
 		nel_fundido_cancelar();
-		wlr_log(WLR_INFO, "nel-areas: reparar (vista y fundido cancelados)");
+		nel_anim_terminar_todas();
+		wlr_log(WLR_INFO, "nel-areas: reparar (vista, fundido y animaciones cancelados)");
 		return;
 	}
 	if (!strncmp(s, "app ", 4)) {

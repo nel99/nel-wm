@@ -80,6 +80,9 @@ struct anim {
 	/* áreas de trabajo */
 	struct wlr_scene_tree *area_sale, *area_entra;
 	int dx;
+
+	/* captura diferida (abrir ventana o panel): se cancela si la animación termina antes */
+	struct wl_event_source *idle;
 };
 
 static struct server *g_server;
@@ -374,6 +377,12 @@ terminar(struct anim *a)
 		wlr_log(WLR_INFO, "nel-anim: %s, %d ms, %d fotogramas", NOMBRES[a->tipo],
 			(int)(ahora_ms() - a->t0), a->fotogramas);
 	}
+	/* 0.9.6: si aún esperaba su captura (idle_abrir/idle_capa), cancelarla: antes se ejecutaba sobre la
+	 * animación ya liberada y dejaba una copia «fantasma» de la ventana en pantalla */
+	if (a->idle) {
+		wl_event_source_remove(a->idle);
+		a->idle = NULL;
+	}
 	wl_list_remove(&a->oculto_destroy.link);
 	if (a->copia) {
 		wlr_scene_node_destroy(&a->copia->node);
@@ -525,6 +534,7 @@ static void
 idle_abrir(void *data)
 {
 	struct anim *a = data;
+	a->idle = NULL;
 	/* ¿sigue la ventana ahí y con contenido? */
 	if (!a->view || !a->oculto || !a->view->mapped) {
 		terminar(a);
@@ -550,6 +560,15 @@ idle_abrir(void *data)
 }
 
 void
+nel_anim_terminar_todas(void)
+{
+	struct anim *a, *tmp;
+	wl_list_for_each_safe(a, tmp, &anims, link) {
+		terminar(a);
+	}
+}
+
+void
 nel_anim_view_map(struct view *view)
 {
 	if (rc.nel_anim <= 0 || !g_server || !view->scene_tree) {
@@ -561,7 +580,7 @@ nel_anim_view_map(struct view *view)
 	a->dur_ms = duracion(200);
 	ocultar(a, &view->scene_tree->node);
 	/* la primera imagen llega en el mismo commit: capturar cuando termine de procesarse */
-	wl_event_loop_add_idle(g_server->wl_event_loop, idle_abrir, a);
+	a->idle = wl_event_loop_add_idle(g_server->wl_event_loop, idle_abrir, a);
 }
 
 void
@@ -649,6 +668,7 @@ static void
 idle_capa(void *data)
 {
 	struct anim *a = data;
+	a->idle = NULL;
 	if (!a->capa || !a->oculto || !a->capa->surface->mapped) {
 		terminar(a);
 		return;
@@ -680,7 +700,7 @@ nel_anim_layer_map(struct wlr_scene_layer_surface_v1 *layer)
 	a->capa = layer->layer_surface;
 	a->dur_ms = duracion(200);
 	ocultar(a, &layer->tree->node);
-	wl_event_loop_add_idle(g_server->wl_event_loop, idle_capa, a);
+	a->idle = wl_event_loop_add_idle(g_server->wl_event_loop, idle_capa, a);
 }
 
 /*
