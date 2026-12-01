@@ -45,6 +45,16 @@ struct mini {
 	float a_desde, a_ahora, a_hacia;
 	int orden;			/* 0 = la más cercana (la de encima entre las copias) */
 	bool usada;
+	bool volver;			/* el modo ya no reduce ventanas: la copia vuelve a su sitio y luego se va */
+};
+
+/* «vuelo»: una ventana REAL que cambia de sitio o de tamaño (Mosaico, la activa al centro, volver a Libre…) se
+ * ve como una copia que se desliza de la caja vieja a la nueva; la real aparece al terminar (sin saltos) */
+struct vuelo {
+	struct view *view;
+	struct wlr_scene_tree *arbol;
+	struct nel_copia *copia;
+	struct wlr_box desde, ahora, hacia;
 };
 
 struct pieza {			/* una pieza (buffer, rect o sombra) de una ventana real atenuada */
@@ -66,6 +76,7 @@ static struct {
 	struct wl_event_source *idle, *timer;
 	struct wl_array minis;		/* struct mini */
 	struct wl_array alfas;		/* struct alfa_vista (Atenuar) */
+	struct wl_array vuelos;		/* struct vuelo */
 	struct wl_list piezas;		/* struct pieza */
 	struct wlr_scene_tree *raiz;	/* padre de las copias: abajo del todo en el área actual */
 	struct workspace *ws;
@@ -276,6 +287,89 @@ quitar_minis(bool mostrar)
 	M.ws = NULL;
 }
 
+/* ---------------------------------------------------------------- vuelos (ventanas reales que se mueven) */
+static struct vuelo *
+vuelo_de(struct view *view)
+{
+	struct vuelo *v;
+	wl_array_for_each(v, &M.vuelos) {
+		if (v->view == view) {
+			return v;
+		}
+	}
+	return NULL;
+}
+
+static void
+vuelo_fin(struct vuelo *v, bool mostrar)
+{
+	if (v->copia) {
+		nel_copia_destruir(v->copia);
+	}
+	if (v->arbol) {
+		wlr_scene_node_destroy(&v->arbol->node);
+	}
+	if (mostrar && v->view && !mini_de(v->view)) {
+		mostrar_real(v->view, true);
+	}
+	struct vuelo *ultimo = (struct vuelo *)((char *)M.vuelos.data + M.vuelos.size) - 1;
+	*v = *ultimo;
+	M.vuelos.size -= sizeof(*v);
+}
+
+static void
+vuelos_fin(bool mostrar)
+{
+	while (M.vuelos.size) {
+		vuelo_fin((struct vuelo *)M.vuelos.data, mostrar);
+	}
+}
+
+static bool
+misma_caja(struct wlr_box a, struct wlr_box b)
+{
+	return a.x == b.x && a.y == b.y && a.width == b.width && a.height == b.height;
+}
+
+/* la real «view» pasa de «desde» a «hacia» (cajas visibles): copia que se desliza, real oculta mientras tanto */
+static void
+vuelo(struct view *view, struct wlr_box desde, struct wlr_box hacia)
+{
+	if (M.pausado || desde.width <= 0 || desde.height <= 0 || hacia.width <= 0 || hacia.height <= 0
+			|| !view->mapped || view->minimized) {
+		return;
+	}
+	struct vuelo *ya = vuelo_de(view);
+	if (ya) {
+		desde = ya->ahora;		/* ya volaba: sigue desde donde está */
+		vuelo_fin(ya, false);
+	}
+	if (misma_caja(desde, hacia)) {
+		return;
+	}
+	struct wlr_box base = nel_anim_caja_visible(view, view->current);
+	if (base.width <= 0 || base.height <= 0 || !view->scene_tree->node.parent) {
+		return;
+	}
+	struct wlr_scene_tree *arbol = wlr_scene_tree_create(view->scene_tree->node.parent);
+	wlr_scene_node_place_above(&arbol->node, &view->scene_tree->node);
+	struct nel_copia *c = nel_copia_crear_recortada(arbol, &view->scene_tree->node, base);
+	if (nel_copia_vacia(c)) {
+		nel_copia_destruir(c);
+		wlr_scene_node_destroy(&arbol->node);
+		return;
+	}
+	struct vuelo *v = wl_array_add(&M.vuelos, sizeof(*v));
+	if (!v) {
+		nel_copia_destruir(c);
+		wlr_scene_node_destroy(&arbol->node);
+		return;
+	}
+	*v = (struct vuelo){ .view = view, .arbol = arbol, .copia = c, .desde = desde, .ahora = desde, .hacia = hacia };
+	nel_copia_colocar(c, desde, 1.0f);
+	mostrar_real(view, false);
+}
+
 /* pide una copia de «view» en «hacia» con «alfa»; la real se oculta */
 static void
 mini_poner(struct view *view, struct wlr_box hacia, float alfa, int orden)
@@ -306,6 +400,7 @@ mini_poner(struct view *view, struct wlr_box hacia, float alfa, int orden)
 	m->a_hacia = alfa;
 	m->orden = orden;
 	m->usada = true;
+	m->volver = false;
 }
 
 /* caja de una copia con la escala «s» de la ventana real, con su esquina en (x, y) */
@@ -345,6 +440,12 @@ tick(void *data)
 		m->a_ahora = m->a_desde + (m->a_hacia - m->a_desde) * p;
 		nel_copia_colocar(m->copia, m->ahora, m->a_ahora);
 	}
+	struct vuelo *vu;
+	wl_array_for_each(vu, &M.vuelos) {
+		vu->ahora = (struct wlr_box){ mezcla(vu->desde.x, vu->hacia.x, p), mezcla(vu->desde.y, vu->hacia.y, p),
+			mezcla(vu->desde.width, vu->hacia.width, p), mezcla(vu->desde.height, vu->hacia.height, p) };
+		nel_copia_colocar(vu->copia, vu->ahora, 1.0f);
+	}
 	struct alfa_vista *a;
 	wl_array_for_each(a, &M.alfas) {
 		a->ahora = a->desde + (a->hacia - a->desde) * p;
@@ -355,6 +456,24 @@ tick(void *data)
 		return 0;
 	}
 	M.animando = false;
+	vuelos_fin(true);
+	/* copias que volvían a su ventana: ya están en su sitio, se va la copia y se ve la real */
+	bool vuelve = true;
+	while (vuelve) {
+		vuelve = false;
+		wl_array_for_each(m, &M.minis) {
+			if (m->volver) {
+				mini_quitar(m, true);
+				vuelve = true;
+				break;
+			}
+		}
+	}
+	if (!M.minis.size && M.raiz) {
+		wlr_scene_node_destroy(&M.raiz->node);
+		M.raiz = NULL;
+		M.ws = NULL;
+	}
 	/* las que han vuelto del todo a 1: sus piezas, como estaban */
 	bool otra = true;
 	while (otra) {
@@ -411,7 +530,13 @@ real_a(struct view *view, struct wlr_box caja, bool respetar_min)
 	}
 	if (g.x != view->pending.x || g.y != view->pending.y || g.width != view->pending.width
 			|| g.height != view->pending.height) {
+		bool visible = view->scene_tree->node.enabled || vuelo_de(view);
+		struct vuelo *ya = vuelo_de(view);
+		struct wlr_box antes = ya ? ya->ahora : nel_anim_caja_visible(view, view->current);
 		view_move_resize(view, g);
+		if (visible && !mini_de(view)) {
+			vuelo(view, antes, nel_anim_caja_visible(view, g));
+		}
 	}
 }
 
@@ -431,7 +556,13 @@ devolver_geometria(struct view *view)
 	if (view->nel_modo.guardada) {
 		view->nel_modo.guardada = false;
 		if (!fuera_de_modo(view) && view->mapped) {
+			bool visible = view->scene_tree->node.enabled || vuelo_de(view);
+			struct vuelo *ya = vuelo_de(view);
+			struct wlr_box antes = ya ? ya->ahora : nel_anim_caja_visible(view, view->current);
 			view_move_resize(view, view->nel_modo.orig);
+			if (visible && !mini_de(view)) {
+				vuelo(view, antes, nel_anim_caja_visible(view, view->nel_modo.orig));
+			}
 		}
 	}
 	view->nel_modo.libre = false;
@@ -458,9 +589,16 @@ colocar(void *data)
 		M.modo = modo;
 	}
 	struct workspace *ws = server->workspaces.current;
-	if (M.ws != ws || es("libre") || es("atenuar") || es("mosaico")) {
-		/* sin copias: fuera las de antes (si cambió el área, sin animar) */
+	if (M.ws != ws && M.ws) {
+		/* otra área: fuera las copias de la de antes, sin animar */
 		quitar_minis(true);
+		vuelos_fin(true);
+	} else if (es("libre") || es("atenuar") || es("mosaico")) {
+		/* modo sin copias: cada copia vuelve a su ventana (y al terminar se ve la real) */
+		struct mini *mv;
+		wl_array_for_each(mv, &M.minis) {
+			mv->volver = true;
+		}
 	}
 	if (!M.raiz && (es("escenario") || es("bordes") || es("profundidad"))) {
 		M.raiz = wlr_scene_tree_create(ws->tree);
@@ -534,11 +672,11 @@ colocar(void *data)
 			}
 		}
 	} else if (n && es("escenario")) {
-		int col = n > 1 ? (z.width * 0.2f < 220 ? (int)(z.width * 0.2f) : 220) : 0;
+		int col = n > 1 ? (z.width * 0.26f < 320 ? (int)(z.width * 0.26f) : 320) : 0;   /* 0.10.1: más grandes */
 		real_centrar(vs[0], (struct wlr_box){ z.x + col + 24, z.y, z.width - col - 24, z.height });
 		int otros = n - 1, hueco = 10;
 		int hh = otros ? (z.height - (otros - 1) * hueco) / otros : 0;
-		hh = hh > 170 ? 170 : hh;
+		hh = hh > 240 ? 240 : hh;
 		for (int i = 1; i < n; i++) {
 			struct wlr_box r = nel_anim_caja_visible(vs[i], vs[i]->current);
 			float s = r.width > 0 && r.height > 0 ? (float)col / r.width : 0.2f;
@@ -594,12 +732,26 @@ colocar(void *data)
 	/* la activa (y lo que está fuera del modo) se ve siempre como ventana real */
 	if (activa) {
 		struct mini *ma = mini_de(activa);
-		if (ma) {
-			mini_quitar(ma, true);
+		if (ma && !ma->volver) {
+			struct wlr_box desde = ma->ahora;
+			mini_quitar(ma, false);
+			vuelo(activa, desde, nel_anim_caja_visible(activa, activa->pending));
 		}
-		mostrar_real(activa, true);
+		if (!vuelo_de(activa) && !mini_de(activa)) {
+			mostrar_real(activa, true);
+		}
 	}
-	/* copias que ya no hacen falta (cerrada, minimizada, ahora activa…) */
+	/* copias que vuelven: hacia la caja (ya colocada) de su ventana */
+	wl_array_for_each(m, &M.minis) {
+		if (m->volver && m->view) {
+			m->desde = m->ahora;
+			m->a_desde = m->a_ahora;
+			m->hacia = nel_anim_caja_visible(m->view, m->view->pending);
+			m->a_hacia = 1.0f;
+			m->usada = true;
+		}
+	}
+	/* copias que ya no hacen falta (cerrada, minimizada…) */
 	bool otra = true;
 	while (otra) {
 		otra = false;
@@ -697,6 +849,7 @@ nel_modos_pausar(bool pausar)
 	if (pausar) {
 		/* la vista de áreas/ventanas copia las ventanas reales: que se vean todas, sin atenuar */
 		quitar_minis(true);
+		vuelos_fin(true);
 		while (M.alfas.size) {
 			soltar_alfa(((struct alfa_vista *)M.alfas.data)->view);
 		}
@@ -712,6 +865,7 @@ nel_modos_reparar(void)
 		return;
 	}
 	quitar_minis(true);
+	vuelos_fin(true);
 	while (M.alfas.size) {
 		soltar_alfa(((struct alfa_vista *)M.alfas.data)->view);
 	}
@@ -739,6 +893,11 @@ nel_modos_view_destroy(struct view *view)
 		m->view = NULL;
 		mini_quitar(m, false);
 	}
+	struct vuelo *vu = vuelo_de(view);
+	if (vu) {
+		vu->view = NULL;
+		vuelo_fin(vu, false);
+	}
 	soltar_alfa(view);
 	if (M.asomada == view) {
 		M.asomada = NULL;
@@ -751,6 +910,7 @@ nel_modos_init(struct server *server)
 	M.server = server;
 	wl_array_init(&M.minis);
 	wl_array_init(&M.alfas);
+	wl_array_init(&M.vuelos);
 	wl_list_init(&M.piezas);
 	M.modo = nel_areas_modo();
 	M.timer = wl_event_loop_add_timer(server->wl_event_loop, tick, NULL);
