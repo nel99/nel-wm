@@ -14,6 +14,7 @@ labwc_sources = files(
   'nel-effects.c',
   'nel-anim.c',
   'nel-modos.c',
+  'nel-atajos.c',
   'nel-fundido.c',
   'nel-areas.c',
   'nel-vista.c',

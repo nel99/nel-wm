@@ -13,6 +13,7 @@
 #include "input/key-state.h"
 #include "nel-vista.h"
 #include "labwc.h"
+#include "nel-atajos.h"
 #include "menu/menu.h"
 #include "osd.h"
 #include "regions.h"
@@ -203,6 +204,10 @@ match_keybinding_for_sym(struct server *server, uint32_t modifiers,
 	struct keybind *keybind;
 	wl_list_for_each(keybind, &rc.keybinds, link) {
 		if (modifiers ^ keybind->modifiers) {
+			continue;
+		}
+		if (nel_atajos_inhibido(server, modifiers, sym)
+				&& !actions_contain_toggle_keybinds(&keybind->actions)) {
 			continue;
 		}
 		if (server->seat.nr_inhibited_keybind_views
