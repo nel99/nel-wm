@@ -291,6 +291,12 @@ struct view {
 		bool libre;		/* la ha colocado el usuario en este modo: no se mueve sola */
 		struct wlr_box orig;
 	} nel_modo;
+	/* Nel WM, nel-escala.c: proporción en uso y el último tamaño que puso (si cambia por otra vía, se recalcula) */
+	struct {
+		double aspecto;
+		double pct;		/* el último porcentaje pedido */
+		int ancho, alto;	/* el tamaño pedido (la app puede ajustarlo un poco, p. ej. a su rejilla) */
+	} nel_escala;
 };
 
 struct view_query {

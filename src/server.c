@@ -2,6 +2,7 @@
 #define _POSIX_C_SOURCE 200809L
 #include "nel-modos.h"
 #include "nel-atajos.h"
+#include "nel-escala.h"
 #include "config.h"
 #include <signal.h>
 #include <string.h>
@@ -764,6 +765,7 @@ server_start(struct server *server)
 	nel_areas_init(server);
 	nel_modos_init(server);
 	nel_atajos_init(server);
+	nel_escala_init(server);
 }
 
 void

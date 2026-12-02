@@ -24,6 +24,7 @@
 #include "view.h"
 #include "workspaces.h"
 #include "input/keyboard.h"
+#include "nel-escala.h"
 
 enum action_arg_type {
 	LAB_ACTION_ARG_STR = 0,
@@ -123,6 +124,7 @@ enum action_type {
 	ACTION_TYPE_ZOOM_IN,
 	ACTION_TYPE_ZOOM_OUT,
 	ACTION_TYPE_WARP_CURSOR,
+	ACTION_TYPE_RESIZE_SCALE,	/* Nel WM */
 };
 
 const char *action_names[] = {
@@ -188,6 +190,7 @@ const char *action_names[] = {
 	"ZoomIn",
 	"ZoomOut",
 	"WarpCursor",
+	"ResizeScale",
 	NULL
 };
 
@@ -409,6 +412,13 @@ action_arg_from_xml_node(struct action *action, const char *nodename, const char
 		break;
 	case ACTION_TYPE_RESIZETO:
 		if (!strcmp(argument, "width") || !strcmp(argument, "height")) {
+			action_arg_add_int(action, argument, atoi(content));
+			goto cleanup;
+		}
+		break;
+	case ACTION_TYPE_RESIZE_SCALE:
+		/* Nel WM: <action name="ResizeScale" delta="+5"/> o to="100" */
+		if (!strcmp(argument, "delta") || !strcmp(argument, "to")) {
 			action_arg_add_int(action, argument, atoi(content));
 			goto cleanup;
 		}
@@ -1112,6 +1122,16 @@ actions_run(struct view *activator, struct server *server,
 				};
 				view_set_shade(view, false);
 				view_move_resize(view, box);
+			}
+			break;
+		case ACTION_TYPE_RESIZE_SCALE:
+			if (view) {
+				int to = action_get_int(action, "to", 0);
+				if (to > 0) {
+					nel_escala_a(view, to);
+				} else {
+					nel_escala_paso(view, action_get_int(action, "delta", 5));
+				}
 			}
 			break;
 		case ACTION_TYPE_MOVE_RELATIVE:

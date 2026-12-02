@@ -24,6 +24,7 @@
 #include "ssd.h"
 #include "nel-areas.h"
 #include "nel-modos.h"
+#include "nel-escala.h"
 #include "nel-vista.h"
 #include "nel-barra.h"
 #include "nel-anim.h"
@@ -2523,6 +2524,7 @@ view_destroy(struct view *view)
 	struct server *server = view->server;
 	nel_anim_view_destroy(view);
 	nel_modos_view_destroy(view);
+	nel_escala_view_destroy(view);
 	nel_vista_view_destroy(view);
 	nel_areas_cambio(server);
 
