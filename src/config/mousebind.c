@@ -120,6 +120,8 @@ context_from_str(const char *str)
 		return LAB_SSD_BUTTON_SHADE;
 	} else if (!strcasecmp(str, "AllDesktops")) {
 		return LAB_SSD_BUTTON_OMNIPRESENT;
+	} else if (!strcasecmp(str, "Scale")) {
+		return LAB_SSD_BUTTON_SCALE;	/* Nel WM */
 	} else if (!strcasecmp(str, "Titlebar")) {
 		return LAB_SSD_PART_TITLEBAR;
 	} else if (!strcasecmp(str, "Title")) {

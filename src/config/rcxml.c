@@ -178,6 +178,8 @@ fill_section(const char *content, struct wl_list *list, uint32_t *found_buttons)
 			type = LAB_SSD_BUTTON_SHADE;
 		} else if (!strcmp(identifier, "desk")) {
 			type = LAB_SSD_BUTTON_OMNIPRESENT;
+		} else if (!strcmp(identifier, "scale")) {
+			type = LAB_SSD_BUTTON_SCALE;	/* Nel WM */
 		} else {
 			wlr_log(WLR_ERROR, "invalid titleLayout identifier '%s'",
 				identifier);

@@ -375,8 +375,8 @@ ssd_part_contains(enum ssd_part_type whole, enum ssd_part_type candidate)
 		return true;
 	}
 	if (whole == LAB_SSD_BUTTON) {
-		return candidate >= LAB_SSD_BUTTON_CLOSE
-			&& candidate <= LAB_SSD_BUTTON_OMNIPRESENT;
+		return candidate >= LAB_SSD_BUTTON_FIRST
+			&& candidate <= LAB_SSD_BUTTON_LAST;
 	}
 	if (whole == LAB_SSD_PART_TITLEBAR) {
 		return candidate >= LAB_SSD_BUTTON_CLOSE

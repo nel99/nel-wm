@@ -329,6 +329,17 @@ load_buttons(struct theme *theme)
 		.state_set = LAB_BS_TOGGLED,
 		.fallback_button = (const char[]){ 0x00, 0x1e, 0x1a, 0x16, 0x1e, 0x00 },
 	}, {
+		/* Nel WM: pastilla «Arrastrar» (scale-active.svg…; el ancho es el doble) */
+		.name = "scale",
+		.type = LAB_SSD_BUTTON_SCALE,
+		.state_set = 0,
+		.fallback_button = (const char[]){ 0x00, 0x12, 0x3f, 0x3f, 0x12, 0x00 },
+	}, {
+		.name = "scale_hover",
+		.type = LAB_SSD_BUTTON_SCALE,
+		.state_set = LAB_BS_HOVERD,
+		/* no fallback (non-hover variant is used instead) */
+	}, {
 		.name = "close",
 		.type = LAB_SSD_BUTTON_CLOSE,
 		.state_set = 0,
@@ -724,6 +735,14 @@ entry(struct theme *theme, const char *key, const char *value)
 	if (match_glob(key, "window.active.button.desk.unpressed.image.color")) {
 		parse_hexstr(value, theme->window[THEME_ACTIVE]
 			.button_colors[LAB_SSD_BUTTON_OMNIPRESENT]);
+	}
+	if (match_glob(key, "window.active.button.scale.unpressed.image.color")) {
+		parse_hexstr(value, theme->window[THEME_ACTIVE]
+			.button_colors[LAB_SSD_BUTTON_SCALE]);
+	}
+	if (match_glob(key, "window.inactive.button.scale.unpressed.image.color")) {
+		parse_hexstr(value, theme->window[THEME_INACTIVE]
+			.button_colors[LAB_SSD_BUTTON_SCALE]);
 	}
 	if (match_glob(key, "window.active.button.close.unpressed.image.color")) {
 		parse_hexstr(value, theme->window[THEME_ACTIVE]

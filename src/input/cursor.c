@@ -8,6 +8,7 @@
 #include <wlr/types/wlr_primary_selection.h>
 #include <wlr/util/region.h>
 #include "nel-modos.h"
+#include "nel-escala.h"
 #include "action.h"
 #include "common/macros.h"
 #include "common/mem.h"
@@ -581,6 +582,10 @@ cursor_process_motion(struct server *server, uint32_t time, double *sx, double *
 {
 	/* Nel WM: barra automática (borde inferior) */
 	nel_barra_movimiento(server);
+	/* Nel WM: arrastre de la pastilla «Arrastrar» (escalar en proporción) */
+	if (nel_escala_mover()) {
+		return false;
+	}
 	/* Nel WM: vista de áreas (arrastre) y esquina activa */
 	if (nel_vista_movimiento(server)) {
 		return false;
@@ -1037,6 +1042,13 @@ cursor_process_button_press(struct seat *seat, uint32_t button, uint32_t time_ms
 	nel_paneles_clic(server);
 	struct cursor_context ctx = get_cursor_context(server);
 
+	/* Nel WM: pulsar la pastilla «Arrastrar» empieza a escalar la ventana (el clic no llega a la barra) */
+	if (button == BTN_LEFT && ctx.type == LAB_SSD_BUTTON_SCALE
+			&& server->input_mode == LAB_INPUT_STATE_PASSTHROUGH
+			&& nel_escala_pulsar(ctx.view)) {
+		return false;
+	}
+
 	/* Used on next button release to check if it can close menu or select menu item */
 	press_msec = time_msec;
 
@@ -1114,6 +1126,9 @@ cursor_process_button_release(struct seat *seat, uint32_t button,
 		uint32_t time_msec)
 {
 	struct server *server = seat->server;
+	if (button == BTN_LEFT && nel_escala_soltar()) {
+		return false;
+	}
 	if (nel_vista_boton(server, button, false)) {
 		return false;
 	}
@@ -1395,6 +1410,17 @@ cursor_axis(struct wl_listener *listener, void *data)
 	struct cursor_context ctx = get_cursor_context(server);
 	idle_manager_notify_activity(seat->seat);
 	cursor_set_visible(seat, /* visible */ true);
+
+	/* Nel WM: la rueda sobre la pastilla «Arrastrar» = ±5 % (y sigue un momento aunque la pastilla se mueva) */
+	if (event->orientation == WL_POINTER_AXIS_VERTICAL_SCROLL
+			&& server->input_mode == LAB_INPUT_STATE_PASSTHROUGH) {
+		struct view *rv = ctx.type == LAB_SSD_BUTTON_SCALE
+			? ctx.view : nel_escala_rueda_activa(event->time_msec);
+		if (rv) {
+			nel_escala_rueda(rv, event->delta, event->time_msec);
+			return;
+		}
+	}
 
 	/* Bindings swallow mouse events if activated */
 	bool handled = handle_cursor_axis(server, &ctx, event);

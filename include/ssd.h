@@ -29,9 +29,10 @@ enum ssd_part_type {
 	LAB_SSD_BUTTON_WINDOW_MENU,
 	LAB_SSD_BUTTON_SHADE,
 	LAB_SSD_BUTTON_OMNIPRESENT,
+	LAB_SSD_BUTTON_SCALE,		/* Nel WM: pastilla «Arrastrar» (escalar en proporción) */
 	/* only for internal use */
 	LAB_SSD_BUTTON_FIRST = LAB_SSD_BUTTON_CLOSE,
-	LAB_SSD_BUTTON_LAST = LAB_SSD_BUTTON_OMNIPRESENT,
+	LAB_SSD_BUTTON_LAST = LAB_SSD_BUTTON_SCALE,
 	LAB_SSD_BUTTON,
 
 	LAB_SSD_PART_TITLEBAR,
@@ -115,6 +116,8 @@ enum ssd_mode ssd_mode_parse(const char *mode);
 
 /* TODO: clean up / update */
 struct border ssd_thickness(struct view *view);
+/* Nel WM: ancho de un botón de la barra de título (la pastilla «scale» es el doble) */
+int ssd_button_width(enum ssd_part_type type);
 struct wlr_box ssd_max_extents(struct view *view);
 
 /* SSD debug helpers */

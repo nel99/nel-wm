@@ -2403,7 +2403,15 @@ view_get_min_width(void)
 {
 	int button_count_left = wl_list_length(&rc.title_buttons_left);
 	int button_count_right =  wl_list_length(&rc.title_buttons_right);
-	return (rc.theme->window_button_width * (button_count_left + button_count_right)) +
+	int anchos = 0;
+	struct title_button *b;
+	wl_list_for_each(b, &rc.title_buttons_left, link) {
+		anchos += ssd_button_width(b->type);
+	}
+	wl_list_for_each(b, &rc.title_buttons_right, link) {
+		anchos += ssd_button_width(b->type);
+	}
+	return anchos +
 		(rc.theme->window_button_spacing * MAX((button_count_right - 1), 0)) +
 		(rc.theme->window_button_spacing * MAX((button_count_left - 1), 0)) +
 		(2 * rc.theme->window_titlebar_padding_width);

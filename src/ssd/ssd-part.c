@@ -100,11 +100,11 @@ add_scene_button(struct wl_list *part_list, enum ssd_part_type type,
 	/* Hitbox */
 	float invisible[4] = { 0, 0, 0, 0 };
 	add_scene_rect(part_list, type, parent,
-		rc.theme->window_button_width, rc.theme->window_button_height, 0, 0,
+		ssd_button_width(type), rc.theme->window_button_height, 0, 0,
 		invisible);
 
 	/* Icons */
-	int button_width = rc.theme->window_button_width;
+	int button_width = ssd_button_width(type);
 	int button_height = rc.theme->window_button_height;
 	/*
 	 * Ensure a small amount of horizontal padding within the button
@@ -133,7 +133,7 @@ add_scene_button(struct wl_list *part_list, enum ssd_part_type type,
 			}
 			struct ssd_part *icon_part = add_scene_part(part_list, type);
 			struct scaled_img_buffer *img_buffer = scaled_img_buffer_create(
-				parent, imgs[state_set], rc.theme->window_button_width,
+				parent, imgs[state_set], button_width,
 				rc.theme->window_button_height);
 			assert(img_buffer);
 			icon_part->node = &img_buffer->scene_buffer->node;
@@ -175,4 +175,12 @@ ssd_destroy_parts(struct wl_list *list)
 		free(part);
 	}
 	assert(wl_list_empty(list));
+}
+
+int
+ssd_button_width(enum ssd_part_type type)
+{
+	/* Nel WM: la pastilla «Arrastrar» es el doble de ancha que un botón redondo */
+	return type == LAB_SSD_BUTTON_SCALE
+		? 2 * rc.theme->window_button_width : rc.theme->window_button_width;
 }

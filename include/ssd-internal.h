@@ -61,6 +61,7 @@ struct ssd {
 		/* Button icons need to be swapped on shade or omnipresent toggles */
 		bool was_shaded;
 		bool was_omnipresent;
+		int nel_scale_off;	/* Nel WM: pastilla «Arrastrar» atenuada (-1 = sin saber) */
 
 		/*
 		 * Corners need to be (un)rounded and borders need be shown/hidden

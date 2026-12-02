@@ -26,6 +26,7 @@
 static void set_squared_corners(struct ssd *ssd, bool enable);
 static void set_alt_button_icon(struct ssd *ssd, enum ssd_part_type type, bool enable);
 static void update_visible_buttons(struct ssd *ssd);
+static void nel_scale_estado(struct ssd *ssd);
 
 void
 ssd_titlebar_create(struct ssd *ssd)
@@ -78,12 +79,12 @@ ssd_titlebar_create(struct ssd *ssd)
 				theme->window[active].button_imgs[b->type];
 			add_scene_button(&subtree->parts, b->type, parent,
 				imgs, x, y, view);
-			x += theme->window_button_width + theme->window_button_spacing;
+			x += ssd_button_width(b->type) + theme->window_button_spacing;
 		}
 
 		x = width - theme->window_titlebar_padding_width + theme->window_button_spacing;
 		wl_list_for_each_reverse(b, &rc.title_buttons_right, link) {
-			x -= theme->window_button_width + theme->window_button_spacing;
+			x -= ssd_button_width(b->type) + theme->window_button_spacing;
 			struct lab_img **imgs =
 				theme->window[active].button_imgs[b->type];
 			add_scene_button(&subtree->parts, b->type, parent,
@@ -92,6 +93,8 @@ ssd_titlebar_create(struct ssd *ssd)
 	} FOR_EACH_END
 
 	update_visible_buttons(ssd);
+	ssd->state.nel_scale_off = -1;
+	nel_scale_estado(ssd);
 
 	ssd_update_title(ssd);
 	ssd_update_window_icon(ssd);
@@ -200,18 +203,39 @@ set_alt_button_icon(struct ssd *ssd, enum ssd_part_type type, bool enable)
  * Usually this function just enables all the nodes for buttons, but some
  * buttons can be hidden for small windows (e.g. xterm -geometry 1x1).
  */
+/* Nel WM: ancho que ocupan los primeros «izq» botones de la izquierda y los «der» de la derecha */
+static int
+anchos_botones(int izq, int der, int spacing)
+{
+	int total = 0, n = 0;
+	struct title_button *b;
+	wl_list_for_each(b, &rc.title_buttons_left, link) {
+		if (n++ >= izq) {
+			break;
+		}
+		total += ssd_button_width(b->type) + spacing;
+	}
+	n = 0;
+	wl_list_for_each_reverse(b, &rc.title_buttons_right, link) {
+		if (n++ >= der) {
+			break;
+		}
+		total += ssd_button_width(b->type) + spacing;
+	}
+	return total;
+}
+
 static void
 update_visible_buttons(struct ssd *ssd)
 {
 	struct view *view = ssd->view;
 	int width = view->current.width - (2 * view->server->theme->window_titlebar_padding_width);
-	int button_width = view->server->theme->window_button_width;
 	int button_spacing = view->server->theme->window_button_spacing;
 	int button_count_left = wl_list_length(&rc.title_buttons_left);
 	int button_count_right = wl_list_length(&rc.title_buttons_right);
 
 	/* Make sure infinite loop never occurs */
-	assert(button_width > 0);
+	assert(view->server->theme->window_button_width > 0);
 
 	/*
 	 * The corner-left button is lastly removed as it's usually a window
@@ -220,8 +244,8 @@ update_visible_buttons(struct ssd *ssd)
 	 * There is spacing to the inside of each button, including between the
 	 * innermost buttons and the window title. See also get_title_offsets().
 	 */
-	while (width < ((button_width + button_spacing)
-			* (button_count_left + button_count_right))) {
+	while ((button_count_left || button_count_right)
+			&& width < anchos_botones(button_count_left, button_count_right, button_spacing)) {
 		if (button_count_left > button_count_right) {
 			button_count_left--;
 		} else {
@@ -273,6 +297,8 @@ ssd_titlebar_update(struct ssd *ssd)
 		ssd->state.was_squared = squared;
 	}
 
+	nel_scale_estado(ssd);
+
 	if (ssd->state.was_shaded != view->shaded) {
 		set_alt_button_icon(ssd, LAB_SSD_BUTTON_SHADE, view->shaded);
 		ssd->state.was_shaded = view->shaded;
@@ -307,7 +333,7 @@ ssd_titlebar_update(struct ssd *ssd)
 		wl_list_for_each(b, &rc.title_buttons_left, link) {
 			part = ssd_get_part(&subtree->parts, b->type);
 			wlr_scene_node_set_position(part->node, x, y);
-			x += theme->window_button_width + theme->window_button_spacing;
+			x += ssd_button_width(b->type) + theme->window_button_spacing;
 		}
 
 		x = width - corner_width;
@@ -317,7 +343,7 @@ ssd_titlebar_update(struct ssd *ssd)
 		x = width - theme->window_titlebar_padding_width + theme->window_button_spacing;
 		wl_list_for_each_reverse(b, &rc.title_buttons_right, link) {
 			part = ssd_get_part(&subtree->parts, b->type);
-			x -= theme->window_button_width + theme->window_button_spacing;
+			x -= ssd_button_width(b->type) + theme->window_button_spacing;
 			wlr_scene_node_set_position(part->node, x, y);
 		}
 	} FOR_EACH_END
@@ -423,7 +449,6 @@ static void
 get_title_offsets(struct ssd *ssd, int *offset_left, int *offset_right)
 {
 	struct ssd_sub_tree *subtree = &ssd->titlebar.active;
-	int button_width = ssd->view->server->theme->window_button_width;
 	int button_spacing = ssd->view->server->theme->window_button_spacing;
 	int padding_width = ssd->view->server->theme->window_titlebar_padding_width;
 	*offset_left = padding_width;
@@ -433,13 +458,13 @@ get_title_offsets(struct ssd *ssd, int *offset_left, int *offset_right)
 	wl_list_for_each(b, &rc.title_buttons_left, link) {
 		struct ssd_part *part = ssd_get_part(&subtree->parts, b->type);
 		if (part->node->enabled) {
-			*offset_left += button_width + button_spacing;
+			*offset_left += ssd_button_width(b->type) + button_spacing;
 		}
 	}
 	wl_list_for_each_reverse(b, &rc.title_buttons_right, link) {
 		struct ssd_part *part = ssd_get_part(&subtree->parts, b->type);
 		if (part->node->enabled) {
-			*offset_right += button_width + button_spacing;
+			*offset_right += ssd_button_width(b->type) + button_spacing;
 		}
 	}
 }
@@ -602,3 +627,33 @@ ssd_update_window_icon(struct ssd *ssd)
 }
 
 #undef FOR_EACH_STATE
+
+/*
+ * Nel WM: la pastilla «Arrastrar» se ve atenuada (y no hace nada) cuando no se puede escalar:
+ * ventana maximizada o diálogo / tamaño fijo.
+ */
+static void
+nel_scale_estado(struct ssd *ssd)
+{
+	struct view *view = ssd->view;
+	int off = view->maximized != VIEW_AXIS_NONE
+		|| view_contains_window_type(view, NET_WM_WINDOW_TYPE_DIALOG);
+	if (off == ssd->state.nel_scale_off) {
+		return;
+	}
+	ssd->state.nel_scale_off = off;
+	struct ssd_sub_tree *subtree;
+	FOR_EACH(subtree, &ssd->titlebar.active, &ssd->titlebar.inactive) {
+		struct ssd_part *part = ssd_get_part(&subtree->parts, LAB_SSD_BUTTON_SCALE);
+		if (!part || !part->node) {
+			continue;
+		}
+		struct ssd_button *button = node_ssd_button_from_node(part->node);
+		for (int i = 0; i <= LAB_BS_ALL; i++) {
+			if (button->img_buffers[i]) {
+				wlr_scene_buffer_set_opacity(button->img_buffers[i]->scene_buffer,
+					off ? 0.35f : 1.0f);
+			}
+		}
+	} FOR_EACH_END
+}
