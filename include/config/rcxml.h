@@ -106,6 +106,16 @@ struct rcxml {
 	int nel_anim;
 	/* Nel WM: <nel><autohideBar>maximized|never</autohideBar> (1/0) */
 	int nel_barra_auto;
+	/*
+	 * Nel WM: <nel><scale max="90" min="40" step="5" doubleClick="initial|max" remember="yes|no"
+	 * superPill="yes|no" /> (pastilla «Arrastrar», nel-escala.c)
+	 */
+	int nel_scale_max;		/* el 100 % = este % del área útil */
+	int nel_scale_min;		/* mínimo, en % del máximo */
+	int nel_scale_step;
+	bool nel_scale_dclick_max;	/* doble clic: false = tamaño inicial, true = 100 % */
+	bool nel_scale_remember;	/* recordar el tamaño por app (~/.config/nel/wm/tamanos.json) */
+	bool nel_scale_super_pill;	/* pastilla flotante al mantener Super */
 	struct font font_activewindow;
 	struct font font_inactivewindow;
 	struct font font_menuheader;

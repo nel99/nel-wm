@@ -1130,7 +1130,7 @@ actions_run(struct view *activator, struct server *server,
 				if (to > 0) {
 					nel_escala_a(view, to);
 				} else {
-					nel_escala_paso(view, action_get_int(action, "delta", 5));
+					nel_escala_paso(view, action_get_int(action, "delta", rc.nel_scale_step));
 				}
 			}
 			break;

@@ -8,6 +8,7 @@
 #include "nel-areas.h"
 #include "nel-anim.h"
 #include "view.h"
+#include "nel-escala.h"
 #include "view-impl-common.h"
 #include "window-rules.h"
 
@@ -35,6 +36,7 @@ view_impl_map(struct view *view)
 	view_update_app_id(view);
 	if (!view->been_mapped) {
 		window_rules_apply(view, LAB_WINDOW_RULE_EVENT_ON_FIRST_MAP);
+		nel_escala_primer_mapeo(view);	/* Nel WM: tamaño inicial (doble clic en la pastilla) */
 	}
 
 	/*

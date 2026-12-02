@@ -12,6 +12,7 @@
 #include "node.h"
 #include "snap-constraints.h"
 #include "view.h"
+#include "nel-escala.h"
 #include "nel-effects.h"
 #include "view-impl-common.h"
 #include "window-rules.h"
@@ -149,6 +150,16 @@ handle_commit(struct wl_listener *listener, void *data)
 		if (toplevel->requested.maximized) {
 			view_maximize(view, VIEW_AXIS_BOTH,
 				/*store_natural_geometry*/ true);
+		}
+		/* Nel WM: el tamaño que el usuario le dio a esta app la última vez (antes de que se vea) */
+		int nw, nh;
+		if (!toplevel->requested.fullscreen && !toplevel->requested.maximized
+				&& !toplevel->parent
+				&& nel_escala_recordado(view, toplevel->app_id,
+					toplevel->current.min_width, toplevel->current.min_height,
+					toplevel->current.max_width, toplevel->current.max_height,
+					&nw, &nh)) {
+			wlr_xdg_toplevel_set_size(toplevel, nw, nh);
 		}
 		return;
 	}

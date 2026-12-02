@@ -23,13 +23,27 @@ void nel_escala_paso(struct view *view, int delta);
 void nel_escala_a(struct view *view, double pct);
 
 /* Pastilla «Arrastrar» de la barra de título: pulsar (true = el clic es suyo), mover y soltar */
-bool nel_escala_pulsar(struct view *view);
+bool nel_escala_pulsar(struct view *view, uint32_t ms);
 bool nel_escala_mover(void);
 bool nel_escala_soltar(void);
 bool nel_escala_arrastrando(void);
 /* Rueda sobre la pastilla; durante 0,5 s la rueda sigue con esa ventana aunque la pastilla se mueva */
 void nel_escala_rueda(struct view *view, double delta, uint32_t ms);
 struct view *nel_escala_rueda_activa(uint32_t ms);
+
+/* Pastilla flotante (mantener Super): la ventana cuya pastilla está en (x, y), o NULL */
+struct view *nel_escala_flotante_en(double x, double y);
+/* Teclado: Super pulsado/suelto (cualquier otra tecla cancela la pastilla flotante) */
+void nel_escala_tecla(uint32_t sym, bool pulsada);
+
+/* Al abrir una ventana: su tamaño inicial (para el doble clic) */
+void nel_escala_primer_mapeo(struct view *view);
+/*
+ * Tamaño recordado (contenido) para esta app, ya encajado en su pantalla; false si no hay o no procede
+ * (diálogos / tamaño fijo, «remember» desactivado)
+ */
+bool nel_escala_recordado(struct view *view, const char *app_id, int min_w, int min_h,
+	int max_w, int max_h, int *w, int *h);
 
 void nel_escala_view_destroy(struct view *view);
 

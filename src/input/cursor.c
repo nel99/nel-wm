@@ -1042,11 +1042,18 @@ cursor_process_button_press(struct seat *seat, uint32_t button, uint32_t time_ms
 	nel_paneles_clic(server);
 	struct cursor_context ctx = get_cursor_context(server);
 
-	/* Nel WM: pulsar la pastilla «Arrastrar» empieza a escalar la ventana (el clic no llega a la barra) */
-	if (button == BTN_LEFT && ctx.type == LAB_SSD_BUTTON_SCALE
-			&& server->input_mode == LAB_INPUT_STATE_PASSTHROUGH
-			&& nel_escala_pulsar(ctx.view)) {
-		return false;
+	/*
+	 * Nel WM: pulsar la pastilla «Arrastrar» (la de la barra o la flotante de Super) empieza a escalar
+	 * la ventana; el clic no llega ni a la barra ni a la app
+	 */
+	if (button == BTN_LEFT && server->input_mode == LAB_INPUT_STATE_PASSTHROUGH) {
+		struct view *pv = nel_escala_flotante_en(server->seat.cursor->x, server->seat.cursor->y);
+		if (!pv && ctx.type == LAB_SSD_BUTTON_SCALE) {
+			pv = ctx.view;
+		}
+		if (pv && nel_escala_pulsar(pv, time_msec)) {
+			return false;
+		}
 	}
 
 	/* Used on next button release to check if it can close menu or select menu item */
@@ -1414,8 +1421,11 @@ cursor_axis(struct wl_listener *listener, void *data)
 	/* Nel WM: la rueda sobre la pastilla «Arrastrar» = ±5 % (y sigue un momento aunque la pastilla se mueva) */
 	if (event->orientation == WL_POINTER_AXIS_VERTICAL_SCROLL
 			&& server->input_mode == LAB_INPUT_STATE_PASSTHROUGH) {
-		struct view *rv = ctx.type == LAB_SSD_BUTTON_SCALE
-			? ctx.view : nel_escala_rueda_activa(event->time_msec);
+		struct view *rv = ctx.type == LAB_SSD_BUTTON_SCALE ? ctx.view
+			: nel_escala_flotante_en(server->seat.cursor->x, server->seat.cursor->y);
+		if (!rv) {
+			rv = nel_escala_rueda_activa(event->time_msec);
+		}
 		if (rv) {
 			nel_escala_rueda(rv, event->delta, event->time_msec);
 			return;

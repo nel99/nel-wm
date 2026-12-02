@@ -296,6 +296,7 @@ struct view {
 		double aspecto;
 		double pct;		/* el último porcentaje pedido */
 		int ancho, alto;	/* el tamaño pedido (la app puede ajustarlo un poco, p. ej. a su rejilla) */
+		int inicial_w, inicial_h;	/* tamaño (contenido) con el que se abrió: doble clic en la pastilla */
 	} nel_escala;
 };
 

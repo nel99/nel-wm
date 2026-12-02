@@ -12,6 +12,7 @@
 #include "input/keyboard.h"
 #include "input/key-state.h"
 #include "nel-vista.h"
+#include "nel-escala.h"
 #include "labwc.h"
 #include "nel-atajos.h"
 #include "menu/menu.h"
@@ -515,6 +516,10 @@ handle_compositor_keybindings(struct keyboard *keyboard,
 	}
 
 	key_state_set_pressed(event->keycode,
+		event->state == WL_KEYBOARD_KEY_STATE_PRESSED);
+
+	/* Nel WM: mantener Super = pastilla «Arrastrar» flotante (no se queda la tecla) */
+	nel_escala_tecla(xkb_state_key_get_one_sym(wlr_keyboard->xkb_state, event->keycode + 8),
 		event->state == WL_KEYBOARD_KEY_STATE_PRESSED);
 
 	if (event->state == WL_KEYBOARD_KEY_STATE_RELEASED) {

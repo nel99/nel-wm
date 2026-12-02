@@ -15,6 +15,11 @@
 #include <linux/input-event-codes.h>
 #include <math.h>
 #include <stdio.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#include <xkbcommon/xkbcommon.h>
+#include "common/mem.h"
 #include <scenefx/types/fx/clipped_region.h>
 #include <scenefx/types/wlr_scene.h>
 #include <stdlib.h>
@@ -23,13 +28,15 @@
 #include "config/rcxml.h"
 #include "common/scaled-font-buffer.h"
 #include "input/cursor.h"
+#include "input/keyboard.h"
 #include "labwc.h"
 #include "nel-modos.h"
 #include "ssd.h"
 #include "view.h"
 
-#define NEL_ESCALA_MAX 0.90		/* el 100 % = el 90 % del área útil */
-#define NEL_ESCALA_MIN 40.0		/* el mínimo, en % del máximo */
+#define NEL_ESCALA_MAX (rc.nel_scale_max / 100.0)	/* el 100 % = <nel><scale max> % del área útil */
+#define NEL_ESCALA_MIN ((double)rc.nel_scale_min)	/* el mínimo, en % del máximo */
+#define NEL_ESCALA_PASO (rc.nel_scale_step)
 #define NEL_ESCALA_PAUSA_MS 16
 #define NEL_ESCALA_ROTULO_MS 900	/* el % se queda a la vista tras una tecla o la rueda */
 #define NEL_ESCALA_BORDE 2
@@ -46,6 +53,32 @@ static struct {
 		double x0, p0, ancho_max;
 		double pct;
 	} arr;
+
+	/* último clic en una pastilla (doble clic) */
+	struct {
+		struct view *view;
+		uint32_t ms;
+	} clic;
+
+	/* tamaños recordados por app (app_id → contenido w×h) */
+	struct recuerdo {
+		char *app_id;
+		int w, h;
+	} *recuerdos;
+	int n_recuerdos;
+	bool recuerdos_leidos;
+	struct wl_event_source *guardar;
+
+	/* pastilla flotante (mantener Super) */
+	struct {
+		struct wl_event_source *timer;
+		bool super;			/* Super pulsado (sin otra tecla) */
+		struct view *view;		/* visible sobre esta ventana */
+		struct wlr_box caja;
+		struct wlr_scene_tree *raiz;
+		struct wlr_scene_rect *fondo;
+		struct scaled_font_buffer *texto;
+	} flot;
 
 	/* rueda sobre la pastilla: la ventana sigue «enganchada» un momento */
 	struct {
@@ -64,6 +97,9 @@ static struct {
 } E;
 
 static void nel_escala_rotulo(struct view *view, double pct, struct wlr_box vis);
+static void recordar(struct view *view, int w, int h);
+static void flotante_seguir(struct view *view, struct wlr_box vis);
+static void flotante_ocultar(void);
 
 bool
 nel_escala_puede(struct view *view)
@@ -133,28 +169,28 @@ nel_escala_porcentaje(struct view *view)
 	return max > 0 ? vis.width * 100.0 / max : 0;
 }
 
-/* caja del contenido (geo) y caja visible (vis) para «pct»; false si no cabe nada razonable */
+/* el área útil de la pantalla con el margen de siempre (<core><gap>), para que no quede pegada al borde */
+static struct wlr_box
+caja_util(struct wlr_box util)
+{
+	if (rc.gap > 0 && util.width > 4 * rc.gap && util.height > 4 * rc.gap) {
+		return (struct wlr_box){ util.x + rc.gap, util.y + rc.gap,
+			util.width - 2 * rc.gap, util.height - 2 * rc.gap };
+	}
+	return util;
+}
+
+/*
+ * Contenido cw×ch: respeta el mínimo de la app, cabe en el área útil y se centra donde estaba la ventana.
+ * Devuelve la caja del contenido (geo) y la visible (destino); false si no cabe nada razonable.
+ */
 static bool
-calcular(struct view *view, double pct, struct wlr_box *geo, struct wlr_box *destino)
+encajar(struct view *view, int cw, int ch, struct wlr_box *geo, struct wlr_box *destino)
 {
 	struct border b = ssd_thickness(view);
 	struct wlr_box vis = visible(view, b);
-	struct wlr_box util = output_usable_area_in_layout_coords(view->output);
-	double a = aspecto(view, vis);
-	pct = fmax(NEL_ESCALA_MIN, fmin(100.0, pct));
-	/* el margen de siempre (<core><gap>) alrededor, para que no quede pegada al borde */
-	struct wlr_box caja = util;
-	if (rc.gap > 0 && util.width > 4 * rc.gap && util.height > 4 * rc.gap) {
-		caja = (struct wlr_box){ util.x + rc.gap, util.y + rc.gap,
-			util.width - 2 * rc.gap, util.height - 2 * rc.gap };
-	}
-
-	double W = ancho_max(util, a) * pct / 100.0;
-	double H = W / a;
-	/* contenido = visible − decoración; nunca por debajo del mínimo de la app */
+	struct wlr_box caja = caja_util(output_usable_area_in_layout_coords(view->output));
 	struct view_size_hints h = view_get_size_hints(view);
-	int cw = (int)lround(W) - b.left - b.right;
-	int ch = (int)lround(H) - b.top - b.bottom;
 	if (cw < h.min_width) {
 		cw = h.min_width;
 	}
@@ -186,6 +222,21 @@ calcular(struct view *view, double pct, struct wlr_box *geo, struct wlr_box *des
 	return true;
 }
 
+/* caja del contenido (geo) y caja visible (destino) para «pct» */
+static bool
+calcular(struct view *view, double pct, struct wlr_box *geo, struct wlr_box *destino)
+{
+	struct border b = ssd_thickness(view);
+	struct wlr_box util = output_usable_area_in_layout_coords(view->output);
+	double a = aspecto(view, visible(view, b));
+	pct = fmax(NEL_ESCALA_MIN, fmin(100.0, pct));
+	double W = ancho_max(util, a) * pct / 100.0;
+	double H = W / a;
+	/* contenido = visible − decoración */
+	return encajar(view, (int)lround(W) - b.left - b.right, (int)lround(H) - b.top - b.bottom,
+		geo, destino);
+}
+
 static void
 aplicar(struct view *view, double pct)
 {
@@ -207,7 +258,10 @@ aplicar(struct view *view, double pct)
 	view->nel_escala.alto = ch;
 	view->nel_escala.pct = pct;
 	nel_modos_arrastrada(view);	/* en un modo que coloca ventanas, se queda como la deja el usuario */
-	wlr_log(WLR_DEBUG, "nel-escala: %.0f %% → %dx%d", pct, cw, ch);
+	recordar(view, cw, ch);
+	flotante_seguir(view, vis);
+	wlr_log(WLR_DEBUG, "nel-escala: %.0f %% → %dx%d (caja %d %d %d %d)", pct, cw, ch,
+		vis.x, vis.y, vis.width, vis.height);
 }
 
 static int
@@ -228,6 +282,8 @@ nel_escala_a(struct view *view, double pct)
 	if (!nel_escala_puede(view)) {
 		return;
 	}
+	/* Super + rueda / pastilla flotante: al soltar Super no debe abrirse el lanzador (Super_L onRelease) */
+	keyboard_reset_current_keybind();
 	if (E.view && E.view != view) {
 		aplicar(E.view, E.objetivo);	/* otra ventana tenía un cambio pendiente: va ya */
 		E.view = NULL;
@@ -354,6 +410,8 @@ nel_escala_rotulo(struct view *view, double pct, struct wlr_box vis)
 	wlr_scene_node_set_position(&E.rotulo_texto->scene_buffer->node, 14, 7);
 	wlr_scene_node_set_position(&E.rotulo->node,
 		vis.x + vis.width / 2 - pw / 2, vis.y + vis.height / 2 - ph / 2);
+	/* con la pastilla flotante a la vista, el % ya va en ella */
+	wlr_scene_node_set_enabled(&E.rotulo->node, E.flot.view != view);
 	if (!E.arr.view) {
 		wlr_scene_node_set_enabled(&E.fantasma->node, false);
 		wlr_scene_node_set_enabled(&E.fantasma_borde->node, false);
@@ -365,15 +423,55 @@ nel_escala_rotulo(struct view *view, double pct, struct wlr_box vis)
 }
 
 /* ---------------------------------------------------------------- arrastre de la pastilla */
+/* doble clic en la pastilla: el tamaño con el que se abrió (o el 100 %, según <nel><scale doubleClick>) */
+static void
+doble_clic(struct view *view)
+{
+	if (rc.nel_scale_dclick_max || view->nel_escala.inicial_w <= 0) {
+		nel_escala_a(view, 100);
+		return;
+	}
+	keyboard_reset_current_keybind();
+	struct wlr_box geo, vis;
+	if (!encajar(view, view->nel_escala.inicial_w, view->nel_escala.inicial_h, &geo, &vis)) {
+		return;
+	}
+	if (view->tiled != VIEW_EDGE_INVALID || view->tiled_region) {
+		view_set_untiled(view);
+	}
+	view->nel_escala.aspecto = 0;		/* la proporción vuelve a ser la suya */
+	view_move_resize(view, geo);
+	view->nel_escala.aspecto = vis.height > 0 ? (double)vis.width / vis.height : 1.0;
+	view->nel_escala.ancho = geo.width;
+	view->nel_escala.alto = geo.height;
+	view->nel_escala.pct = 0;
+	view->nel_escala.pct = nel_escala_porcentaje(view);
+	nel_escala_rotulo(view, view->nel_escala.pct, vis);
+	nel_modos_arrastrada(view);
+	recordar(view, geo.width, geo.height);
+	flotante_seguir(view, vis);
+	wlr_log(WLR_DEBUG, "nel-escala: doble clic → tamaño inicial %dx%d (caja %d %d %d %d)",
+		geo.width, geo.height, vis.x, vis.y, vis.width, vis.height);
+}
+
 bool
-nel_escala_pulsar(struct view *view)
+nel_escala_pulsar(struct view *view, uint32_t ms)
 {
 	if (!E.server || !view) {
 		return false;
 	}
 	desktop_focus_view(view, /*raise*/ true);
+	keyboard_reset_current_keybind();
 	if (!nel_escala_puede(view)) {
 		return true;		/* atenuada: el clic no hace nada (ni mueve la ventana) */
+	}
+	/* doble clic */
+	bool doble = E.clic.view == view && (uint32_t)(ms - E.clic.ms) < (uint32_t)rc.doubleclick_time;
+	E.clic.view = doble ? NULL : view;
+	E.clic.ms = ms;
+	if (doble) {
+		doble_clic(view);
+		return true;
 	}
 	struct border b = ssd_thickness(view);
 	struct wlr_box vis = visible(view, b);
@@ -440,6 +538,9 @@ nel_escala_soltar(void)
 		wlr_scene_node_set_enabled(&E.fantasma_filo->node, false);
 	}
 	wl_event_source_timer_update(E.ocultar, NEL_ESCALA_ROTULO_MS / 2);
+	if (!E.flot.super) {
+		flotante_ocultar();
+	}
 	cursor_update_focus(E.server);
 	return true;
 }
@@ -458,7 +559,7 @@ nel_escala_rueda(struct view *view, double delta, uint32_t ms)
 	/* un paso por «clic» de rueda (15 unidades); el touchpad manda trocitos: se suman */
 	E.rueda.acum += delta;
 	while (E.rueda.acum <= -15 || E.rueda.acum >= 15) {
-		nel_escala_paso(view, E.rueda.acum < 0 ? 5 : -5);
+		nel_escala_paso(view, E.rueda.acum < 0 ? NEL_ESCALA_PASO : -NEL_ESCALA_PASO);
 		E.rueda.acum += E.rueda.acum < 0 ? 15 : -15;
 	}
 }
@@ -479,6 +580,300 @@ nel_escala_arrastrando(void)
 	return E.arr.view != NULL;
 }
 
+
+/* ---------------------------------------------------------------- tamaño inicial y recordado por app */
+void
+nel_escala_primer_mapeo(struct view *view)
+{
+	view->nel_escala.inicial_w = view->pending.width;
+	view->nel_escala.inicial_h = view->pending.height;
+}
+
+/* ~/.config/nel/wm/tamanos.json (o $XDG_CONFIG_HOME/nel/wm/…) */
+static bool
+ruta_recuerdos(char *ruta, size_t n, bool crear_carpeta)
+{
+	/* pruebas (Nel WM anidado/headless): otro archivo, para no tocar los tamaños de la sesión real */
+	const char *prueba = getenv("NEL_WM_TAMANOS");
+	if (prueba && *prueba) {
+		return (size_t)snprintf(ruta, n, "%s", prueba) < n;
+	}
+	const char *xdg = getenv("XDG_CONFIG_HOME");
+	const char *home = getenv("HOME");
+	char base[512];
+	if (xdg && *xdg) {
+		snprintf(base, sizeof(base), "%s", xdg);
+	} else if (home && *home) {
+		snprintf(base, sizeof(base), "%s/.config", home);
+	} else {
+		return false;
+	}
+	if (crear_carpeta) {
+		char d[600];
+		snprintf(d, sizeof(d), "%s/nel", base);
+		mkdir(d, 0755);
+		snprintf(d, sizeof(d), "%s/nel/wm", base);
+		mkdir(d, 0755);
+	}
+	return (size_t)snprintf(ruta, n, "%s/nel/wm/tamanos.json", base) < n;
+}
+
+/* app_id válidos: nada de comillas, barras invertidas ni caracteres de control (así el JSON es trivial) */
+static bool
+app_id_valido(const char *a)
+{
+	if (!a || !*a || strlen(a) > 200) {
+		return false;
+	}
+	for (const char *c = a; *c; c++) {
+		if (*c == '"' || *c == '\\' || (unsigned char)*c < 0x20) {
+			return false;
+		}
+	}
+	return true;
+}
+
+static struct recuerdo *
+buscar(const char *app_id)
+{
+	for (int i = 0; i < E.n_recuerdos; i++) {
+		if (!strcmp(E.recuerdos[i].app_id, app_id)) {
+			return &E.recuerdos[i];
+		}
+	}
+	return NULL;
+}
+
+static void
+anadir(const char *app_id, int w, int h)
+{
+	struct recuerdo *r = buscar(app_id);
+	if (!r) {
+		E.recuerdos = xrealloc(E.recuerdos, (E.n_recuerdos + 1) * sizeof(*E.recuerdos));
+		r = &E.recuerdos[E.n_recuerdos++];
+		r->app_id = xstrdup(app_id);
+	}
+	r->w = w;
+	r->h = h;
+}
+
+/* formato (lo escribe Nel WM): { "app_id": [ancho, alto], ... }, una app por línea */
+static void
+leer_recuerdos(void)
+{
+	if (E.recuerdos_leidos) {
+		return;
+	}
+	E.recuerdos_leidos = true;
+	char ruta[640];
+	if (!ruta_recuerdos(ruta, sizeof(ruta), false)) {
+		return;
+	}
+	FILE *f = fopen(ruta, "r");
+	if (!f) {
+		return;
+	}
+	char linea[512];
+	while (fgets(linea, sizeof(linea), f)) {
+		char *a = strchr(linea, '"');
+		char *b = a ? strchr(a + 1, '"') : NULL;
+		if (!b) {
+			continue;
+		}
+		*b = '\0';
+		int w, h;
+		if (sscanf(b + 1, " : [ %d , %d ]", &w, &h) == 2 && w > 0 && h > 0
+				&& w < 20000 && h < 20000 && app_id_valido(a + 1)) {
+			anadir(a + 1, w, h);
+		}
+	}
+	fclose(f);
+	wlr_log(WLR_DEBUG, "nel-escala: %d tamaños recordados", E.n_recuerdos);
+}
+
+static int
+guardar_tick(void *data)
+{
+	(void)data;
+	char ruta[640], tmp[700];
+	if (!ruta_recuerdos(ruta, sizeof(ruta), true)) {
+		return 0;
+	}
+	snprintf(tmp, sizeof(tmp), "%s.%d.tmp", ruta, (int)getpid());
+	FILE *f = fopen(tmp, "w");
+	if (!f) {
+		wlr_log(WLR_ERROR, "nel-escala: no se puede escribir %s", tmp);
+		return 0;
+	}
+	fprintf(f, "{\n");
+	for (int i = 0; i < E.n_recuerdos; i++) {
+		fprintf(f, "  \"%s\": [%d, %d]%s\n", E.recuerdos[i].app_id,
+			E.recuerdos[i].w, E.recuerdos[i].h, i + 1 < E.n_recuerdos ? "," : "");
+	}
+	fprintf(f, "}\n");
+	bool ok = fflush(f) == 0;
+	ok = (fclose(f) == 0) && ok;
+	if (!ok || rename(tmp, ruta) != 0) {
+		unlink(tmp);
+		wlr_log(WLR_ERROR, "nel-escala: no se pudo guardar %s", ruta);
+	}
+	return 0;
+}
+
+static void
+recordar(struct view *view, int w, int h)
+{
+	if (!rc.nel_scale_remember) {
+		return;
+	}
+	const char *app_id = view_get_string_prop(view, "app_id");
+	if (!app_id_valido(app_id)) {
+		return;
+	}
+	leer_recuerdos();
+	anadir(app_id, w, h);
+	if (E.guardar) {
+		wl_event_source_timer_update(E.guardar, 1500);	/* agrupado: una escritura al acabar */
+	}
+}
+
+bool
+nel_escala_recordado(struct view *view, const char *app_id, int min_w, int min_h,
+		int max_w, int max_h, int *w, int *h)
+{
+	if (!rc.nel_scale_remember || !app_id_valido(app_id)) {
+		return false;
+	}
+	/* diálogos y ventanas de tamaño fijo: como labwc (contains_window_type) */
+	if (min_w && min_h && (min_w == max_w || min_h == max_h)) {
+		return false;
+	}
+	leer_recuerdos();
+	struct recuerdo *r = buscar(app_id);
+	if (!r) {
+		return false;
+	}
+	int cw = r->w, ch = r->h;
+	if (view->output && output_is_usable(view->output)) {
+		/* que quepa (con la decoración que tendrá: se calcula como SSD si la quiere) */
+		struct wlr_box caja = caja_util(output_usable_area_in_layout_coords(view->output));
+		int deco_w = 0, deco_h = 0;
+		if (rc.theme) {
+			deco_w = 2 * rc.theme->border_width;
+			deco_h = rc.theme->titlebar_height + 2 * rc.theme->border_width;
+		}
+		cw = cw + deco_w > caja.width ? caja.width - deco_w : cw;
+		ch = ch + deco_h > caja.height ? caja.height - deco_h : ch;
+	}
+	cw = cw < min_w ? min_w : cw;
+	ch = ch < min_h ? min_h : ch;
+	if (cw < 50 || ch < 50) {
+		return false;
+	}
+	*w = cw;
+	*h = ch;
+	wlr_log(WLR_DEBUG, "nel-escala: %s se abre con su tamaño recordado %dx%d", app_id, cw, ch);
+	return true;
+}
+
+/* ---------------------------------------------------------------- pastilla flotante (mantener Super) */
+#define NEL_ESCALA_SUPER_MS 350
+
+static void
+flotante_ocultar(void)
+{
+	E.flot.view = NULL;
+	if (E.flot.raiz) {
+		wlr_scene_node_set_enabled(&E.flot.raiz->node, false);
+	}
+}
+
+/* la pastilla va arriba en el centro de la ventana (dentro, debajo del borde superior) */
+static void
+flotante_colocar(struct view *view, struct wlr_box vis)
+{
+	if (!E.flot.raiz) {
+		return;
+	}
+	char txt[32];
+	snprintf(txt, sizeof(txt), "↔  %d %%", (int)lround(nel_escala_porcentaje(view)));
+	scaled_font_buffer_update(E.flot.texto, txt, 200, &rc.font_osd, BLANCO, TRANSPARENTE);
+	int pw = E.flot.texto->width + 32, ph = E.flot.texto->height + 16;
+	wlr_scene_rect_set_size(E.flot.fondo, pw, ph);
+	wlr_scene_rect_set_corner_radius(E.flot.fondo, ph / 2, CORNER_LOCATION_ALL);
+	wlr_scene_node_set_position(&E.flot.texto->scene_buffer->node, 16, 8);
+	int x = vis.x + vis.width / 2 - pw / 2;
+	int y = vis.y + (ssd_thickness(view).top > 0 ? ssd_thickness(view).top + 10 : 14);
+	wlr_scene_node_set_position(&E.flot.raiz->node, x, y);
+	E.flot.caja = (struct wlr_box){ x, y, pw, ph };
+	wlr_scene_node_raise_to_top(&E.flot.raiz->node);
+	wlr_scene_node_set_enabled(&E.flot.raiz->node, true);
+}
+
+static void
+flotante_seguir(struct view *view, struct wlr_box vis)
+{
+	if (E.flot.view == view) {
+		flotante_colocar(view, vis);
+	}
+}
+
+static int
+super_tick(void *data)
+{
+	(void)data;
+	if (!E.flot.super || !rc.nel_scale_super_pill || E.server->input_mode != LAB_INPUT_STATE_PASSTHROUGH) {
+		return 0;
+	}
+	/* la ventana bajo el puntero; si no hay, la activa */
+	struct cursor_context ctx = get_cursor_context(E.server);
+	struct view *view = ctx.view ? ctx.view : E.server->active_view;
+	if (!nel_escala_puede(view)) {
+		return 0;
+	}
+	if (!E.flot.raiz) {
+		E.flot.raiz = wlr_scene_tree_create(&E.server->scene->tree);
+		E.flot.fondo = wlr_scene_rect_create(E.flot.raiz, 1, 1, NEGRO_ROTULO);
+		E.flot.texto = scaled_font_buffer_create(E.flot.raiz);
+	}
+	E.flot.view = view;
+	flotante_colocar(view, visible(view, ssd_thickness(view)));
+	/* ha salido la pastilla: al soltar Super no se abre el lanzador (Super_L onRelease) */
+	keyboard_reset_current_keybind();
+	return 0;
+}
+
+void
+nel_escala_tecla(uint32_t sym, bool pulsada)
+{
+	if (!E.server) {
+		return;
+	}
+	bool super = sym == XKB_KEY_Super_L || sym == XKB_KEY_Super_R;
+	if (super && pulsada) {
+		E.flot.super = true;
+		wl_event_source_timer_update(E.flot.timer, NEL_ESCALA_SUPER_MS);
+		return;
+	}
+	if (super || pulsada) {
+		/* soltar Super u otra tecla (Super + algo = un atajo): fuera la pastilla */
+		E.flot.super = false;
+		wl_event_source_timer_update(E.flot.timer, 0);
+		if (!E.arr.view) {
+			flotante_ocultar();
+		}
+	}
+}
+
+struct view *
+nel_escala_flotante_en(double x, double y)
+{
+	if (!E.flot.view || !E.flot.raiz || !E.flot.raiz->node.enabled) {
+		return NULL;
+	}
+	return wlr_box_contains_point(&E.flot.caja, x, y) ? E.flot.view : NULL;
+}
+
 void
 nel_escala_view_destroy(struct view *view)
 {
@@ -492,6 +887,12 @@ nel_escala_view_destroy(struct view *view)
 	if (E.rueda.view == view) {
 		E.rueda.view = NULL;
 	}
+	if (E.clic.view == view) {
+		E.clic.view = NULL;
+	}
+	if (E.flot.view == view) {
+		flotante_ocultar();
+	}
 }
 
 void
@@ -500,4 +901,6 @@ nel_escala_init(struct server *server)
 	E.server = server;
 	E.timer = wl_event_loop_add_timer(server->wl_event_loop, tick, NULL);
 	E.ocultar = wl_event_loop_add_timer(server->wl_event_loop, ocultar_tick, NULL);
+	E.guardar = wl_event_loop_add_timer(server->wl_event_loop, guardar_tick, NULL);
+	E.flot.timer = wl_event_loop_add_timer(server->wl_event_loop, super_tick, NULL);
 }

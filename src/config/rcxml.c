@@ -1131,6 +1131,24 @@ entry(xmlNode *node, char *nodename, char *content, struct parser_state *state)
 		} else {
 			wlr_log(WLR_ERROR, "<nel><animations>: valor no válido «%s» (full|reduced|off)", content);
 		}
+	} else if (!strcasecmp(nodename, "max.scale.nel")) {
+		rc.nel_scale_max = MAX(50, MIN(atoi(content), 100));
+	} else if (!strcasecmp(nodename, "min.scale.nel")) {
+		rc.nel_scale_min = MAX(10, MIN(atoi(content), 90));
+	} else if (!strcasecmp(nodename, "step.scale.nel")) {
+		rc.nel_scale_step = MAX(1, MIN(atoi(content), 25));
+	} else if (!strcasecmp(nodename, "doubleClick.scale.nel")) {
+		if (!strcasecmp(content, "max")) {
+			rc.nel_scale_dclick_max = true;
+		} else if (!strcasecmp(content, "initial")) {
+			rc.nel_scale_dclick_max = false;
+		} else {
+			wlr_log(WLR_ERROR, "<nel><scale doubleClick>: valor no válido «%s» (initial|max)", content);
+		}
+	} else if (!strcasecmp(nodename, "remember.scale.nel")) {
+		set_bool(content, &rc.nel_scale_remember);
+	} else if (!strcasecmp(nodename, "superPill.scale.nel")) {
+		set_bool(content, &rc.nel_scale_super_pill);
 	} else if (!strcasecmp(nodename, "bars.blur.nel")) {
 		set_bool(content, &rc.nel_blur_barra);
 	} else if (!strcasecmp(nodename, "passes.blur.nel")) {
@@ -1500,6 +1518,12 @@ rcxml_init(void)
 	rc.nel_blur_saturation = 1.15f;
 	rc.nel_anim = 2;
 	rc.nel_barra_auto = 1;
+	rc.nel_scale_max = 90;
+	rc.nel_scale_min = 40;
+	rc.nel_scale_step = 5;
+	rc.nel_scale_dclick_max = false;
+	rc.nel_scale_remember = true;
+	rc.nel_scale_super_pill = true;
 
 	rc.gap = 0;
 	rc.adaptive_sync = LAB_ADAPTIVE_SYNC_DISABLED;
