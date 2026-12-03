@@ -11,6 +11,7 @@
  * Los cambios se agrupan: como mucho uno cada 16 ms (la rueda del ratón manda muchos seguidos).
  * Fuera: maximizadas, pantalla completa, diálogos y ventanas de tamaño fijo.
  */
+#include "nel-bloqueo.h"
 #include "nel-escala.h"
 #include <linux/input-event-codes.h>
 #include <math.h>
@@ -388,6 +389,7 @@ guias_fantasma(struct wlr_box c)
 	wlr_scene_node_set_enabled(&E.fantasma_borde->node, true);
 	wlr_scene_node_set_enabled(&E.fantasma_filo->node, true);
 	wlr_scene_node_raise_to_top(&E.raiz->node);
+	nel_bloqueo_encima(E.server);
 	wlr_scene_node_set_enabled(&E.raiz->node, true);
 }
 
@@ -419,6 +421,7 @@ nel_escala_rotulo(struct view *view, double pct, struct wlr_box vis)
 		wl_event_source_timer_update(E.ocultar, NEL_ESCALA_ROTULO_MS);
 	}
 	wlr_scene_node_raise_to_top(&E.raiz->node);
+	nel_bloqueo_encima(E.server);
 	wlr_scene_node_set_enabled(&E.raiz->node, true);
 }
 
@@ -807,6 +810,7 @@ flotante_colocar(struct view *view, struct wlr_box vis)
 	wlr_scene_node_set_position(&E.flot.raiz->node, x, y);
 	E.flot.caja = (struct wlr_box){ x, y, pw, ph };
 	wlr_scene_node_raise_to_top(&E.flot.raiz->node);
+	nel_bloqueo_encima(E.server);
 	wlr_scene_node_set_enabled(&E.flot.raiz->node, true);
 }
 
@@ -863,6 +867,20 @@ nel_escala_tecla(uint32_t sym, bool pulsada)
 			flotante_ocultar();
 		}
 	}
+}
+
+void
+nel_escala_cancelar(void)
+{
+	if (!E.server) {
+		return;
+	}
+	nel_escala_soltar();
+	E.flot.super = false;
+	wl_event_source_timer_update(E.flot.timer, 0);
+	flotante_ocultar();
+	guias_ocultar();
+	E.rueda.view = NULL;
 }
 
 struct view *

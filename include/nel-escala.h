@@ -45,6 +45,9 @@ void nel_escala_primer_mapeo(struct view *view);
 bool nel_escala_recordado(struct view *view, const char *app_id, int min_w, int min_h,
 	int max_w, int max_h, int *w, int *h);
 
+/* Cancelar todo lo visible (arrastre, guías, pastilla flotante): p. ej. al bloquear la pantalla */
+void nel_escala_cancelar(void);
+
 void nel_escala_view_destroy(struct view *view);
 
 #endif

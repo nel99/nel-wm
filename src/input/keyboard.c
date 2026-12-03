@@ -510,7 +510,7 @@ handle_compositor_keybindings(struct keyboard *keyboard,
 	bool locked = seat->server->session_lock_manager->locked;
 
 	/* Nel WM: con la vista de áreas abierta, el teclado es suyo (Escape la cierra) */
-	if (nel_vista_tecla(server, xkb_state_key_get_one_sym(wlr_keyboard->xkb_state,
+	if (!locked && nel_vista_tecla(server, xkb_state_key_get_one_sym(wlr_keyboard->xkb_state,
 			event->keycode + 8), event->state == WL_KEYBOARD_KEY_STATE_PRESSED)) {
 		return LAB_KEY_HANDLED_TRUE;
 	}
@@ -519,8 +519,10 @@ handle_compositor_keybindings(struct keyboard *keyboard,
 		event->state == WL_KEYBOARD_KEY_STATE_PRESSED);
 
 	/* Nel WM: mantener Super = pastilla «Arrastrar» flotante (no se queda la tecla) */
-	nel_escala_tecla(xkb_state_key_get_one_sym(wlr_keyboard->xkb_state, event->keycode + 8),
-		event->state == WL_KEYBOARD_KEY_STATE_PRESSED);
+	if (!locked) {
+		nel_escala_tecla(xkb_state_key_get_one_sym(wlr_keyboard->xkb_state, event->keycode + 8),
+			event->state == WL_KEYBOARD_KEY_STATE_PRESSED);
+	}
 
 	if (event->state == WL_KEYBOARD_KEY_STATE_RELEASED) {
 		if (cur_keybind && cur_keybind->on_release) {

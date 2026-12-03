@@ -32,6 +32,7 @@
 #include "common/mem.h"
 #include "config/rcxml.h"
 #include "labwc.h"
+#include "nel-bloqueo.h"
 #include "nel-anim.h"
 #include "ssd.h"
 #include "view.h"
@@ -750,6 +751,7 @@ nel_anim_layer_unmap(struct wlr_scene_layer_surface_v1 *layer)
 	a->dur_ms = duracion(200);
 	/* encima de todo (el panel es una capa overlay) */
 	a->copia = wlr_scene_tree_create(&g_server->scene->tree);
+	nel_bloqueo_encima(g_server);
 	struct wlr_scene_buffer *sb = wlr_scene_buffer_create(a->copia, b);
 	wlr_buffer_unlock(b);	/* el nodo tiene su propia referencia */
 	if (!sb) {

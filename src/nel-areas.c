@@ -22,6 +22,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #include <wlr/util/log.h>
+#include "nel-bloqueo.h"
 #include "nel-modos.h"
 #include "labwc.h"
 #include "nel-anim.h"
@@ -217,6 +218,10 @@ orden(struct server *server, const char *s)
 		nel_anim_terminar_todas();
 		nel_modos_reparar();
 		wlr_log(WLR_INFO, "nel-areas: reparar (vista, fundido y animaciones cancelados)");
+		return;
+	}
+	if (nel_bloqueada(server)) {
+		wlr_log(WLR_INFO, "nel-areas: pantalla bloqueada: se ignora «%s»", s);
 		return;
 	}
 	if (!strncmp(s, "app ", 4)) {

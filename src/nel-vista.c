@@ -32,6 +32,7 @@
 #include "config/rcxml.h"
 #include "input/cursor.h"
 #include "labwc.h"
+#include "nel-bloqueo.h"
 #include "nel-anim.h"
 #include "nel-areas.h"
 #include "nel-effects.h"
@@ -547,6 +548,7 @@ abrir(struct server *server, enum modo modo)
 	}
 	V.raiz = wlr_scene_tree_create(&server->scene->tree);
 	wlr_scene_node_raise_to_top(&V.raiz->node);
+	nel_bloqueo_encima(server);
 	/* velo: fondo desenfocado (blur cacheado) y oscurecido; sin blur, más opaco */
 	V.velo = wlr_scene_rect_create(V.raiz, V.pantalla.width, V.pantalla.height, TRANSPARENTE);
 	wlr_scene_node_set_position(&V.velo->node, V.pantalla.x, V.pantalla.y);

@@ -7,6 +7,7 @@
 #include <wlr/types/wlr_cursor_shape_v1.h>
 #include <wlr/types/wlr_primary_selection.h>
 #include <wlr/util/region.h>
+#include "nel-bloqueo.h"
 #include "nel-modos.h"
 #include "nel-escala.h"
 #include "action.h"
@@ -580,18 +581,21 @@ cursor_get_resize_edges(struct wlr_cursor *cursor, struct cursor_context *ctx)
 bool
 cursor_process_motion(struct server *server, uint32_t time, double *sx, double *sy)
 {
-	/* Nel WM: barra automática (borde inferior) */
-	nel_barra_movimiento(server);
-	/* Nel WM: arrastre de la pastilla «Arrastrar» (escalar en proporción) */
-	if (nel_escala_mover()) {
-		return false;
+	/* Nel WM (nada de lo propio con la pantalla bloqueada) */
+	if (!nel_bloqueada(server)) {
+		/* barra automática (borde inferior) */
+		nel_barra_movimiento(server);
+		/* arrastre de la pastilla «Arrastrar» (escalar en proporción) */
+		if (nel_escala_mover()) {
+			return false;
+		}
+		/* vista de áreas (arrastre) y esquina activa */
+		if (nel_vista_movimiento(server)) {
+			return false;
+		}
+		/* modo Bordes, la ventana del borde asoma */
+		nel_modos_movimiento(server);
 	}
-	/* Nel WM: vista de áreas (arrastre) y esquina activa */
-	if (nel_vista_movimiento(server)) {
-		return false;
-	}
-	/* Nel WM: modo Bordes, la ventana del borde asoma */
-	nel_modos_movimiento(server);
 	/* If the mode is non-passthrough, delegate to those functions. */
 	if (server->input_mode == LAB_INPUT_STATE_MOVE) {
 		process_cursor_move(server, time);
@@ -1030,23 +1034,26 @@ bool
 cursor_process_button_press(struct seat *seat, uint32_t button, uint32_t time_msec)
 {
 	struct server *server = seat->server;
+	bool bloqueada = nel_bloqueada(server);
 	/* Nel WM: con la vista de áreas abierta, los clics son suyos */
-	if (nel_vista_boton(server, button, true)) {
+	if (!bloqueada && nel_vista_boton(server, button, true)) {
 		return false;
 	}
 	/* Nel WM: pulsar una ventana reducida (modos Escenario, Bordes, Profundidad) la activa */
-	if (nel_modos_boton(server, button, true)) {
+	if (!bloqueada && nel_modos_boton(server, button, true)) {
 		return false;
 	}
 	/* Nel WM: pulsar fuera de un panel de Nel (lanzador, agenda…) lo cierra */
-	nel_paneles_clic(server);
+	if (!bloqueada) {
+		nel_paneles_clic(server);
+	}
 	struct cursor_context ctx = get_cursor_context(server);
 
 	/*
 	 * Nel WM: pulsar la pastilla «Arrastrar» (la de la barra o la flotante de Super) empieza a escalar
 	 * la ventana; el clic no llega ni a la barra ni a la app
 	 */
-	if (button == BTN_LEFT && server->input_mode == LAB_INPUT_STATE_PASSTHROUGH) {
+	if (!bloqueada && button == BTN_LEFT && server->input_mode == LAB_INPUT_STATE_PASSTHROUGH) {
 		struct view *pv = nel_escala_flotante_en(server->seat.cursor->x, server->seat.cursor->y);
 		if (!pv && ctx.type == LAB_SSD_BUTTON_SCALE) {
 			pv = ctx.view;
@@ -1133,14 +1140,16 @@ cursor_process_button_release(struct seat *seat, uint32_t button,
 		uint32_t time_msec)
 {
 	struct server *server = seat->server;
-	if (button == BTN_LEFT && nel_escala_soltar()) {
-		return false;
-	}
-	if (nel_vista_boton(server, button, false)) {
-		return false;
-	}
-	if (nel_modos_boton(server, button, false)) {
-		return false;
+	if (!nel_bloqueada(server)) {
+		if (button == BTN_LEFT && nel_escala_soltar()) {
+			return false;
+		}
+		if (nel_vista_boton(server, button, false)) {
+			return false;
+		}
+		if (nel_modos_boton(server, button, false)) {
+			return false;
+		}
 	}
 	struct cursor_context ctx = get_cursor_context(server);
 	struct wlr_surface *pressed_surface = seat->pressed.surface;
@@ -1419,7 +1428,7 @@ cursor_axis(struct wl_listener *listener, void *data)
 	cursor_set_visible(seat, /* visible */ true);
 
 	/* Nel WM: la rueda sobre la pastilla «Arrastrar» = ±5 % (y sigue un momento aunque la pastilla se mueva) */
-	if (event->orientation == WL_POINTER_AXIS_VERTICAL_SCROLL
+	if (event->orientation == WL_POINTER_AXIS_VERTICAL_SCROLL && !nel_bloqueada(server)
 			&& server->input_mode == LAB_INPUT_STATE_PASSTHROUGH) {
 		struct view *rv = ctx.type == LAB_SSD_BUTTON_SCALE ? ctx.view
 			: nel_escala_flotante_en(server->seat.cursor->x, server->seat.cursor->y);

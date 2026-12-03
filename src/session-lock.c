@@ -3,6 +3,7 @@
 #include <assert.h>
 #include "common/mem.h"
 #include "labwc.h"
+#include "nel-bloqueo.h"
 #include "node.h"
 
 struct session_lock_output {
@@ -329,6 +330,9 @@ handle_new_session_lock(struct wl_listener *listener, void *data)
 		session_lock_destroy(manager);
 	}
 	assert(wl_list_empty(&manager->lock_outputs));
+
+	/* Nel WM: nada propio de Nel encima del bloqueo */
+	nel_bloqueo_al_bloquear(manager->server);
 
 	/* Remember the focused view to restore it on unlock */
 	manager->last_active_view = manager->server->active_view;

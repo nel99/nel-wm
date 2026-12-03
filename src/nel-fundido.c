@@ -17,6 +17,7 @@
 #include <wlr/util/log.h>
 #include "config/rcxml.h"
 #include "labwc.h"
+#include "nel-bloqueo.h"
 #include "nel-anim.h"
 #include "nel-fundido.h"
 
@@ -101,6 +102,7 @@ nel_fundido(struct server *server, int espera_ms)
 	}
 	F.raiz = wlr_scene_tree_create(&server->scene->tree);
 	wlr_scene_node_raise_to_top(&F.raiz->node);
+	nel_bloqueo_encima(server);
 	struct output *output;
 	wl_list_for_each(output, &server->outputs, link) {
 		if (!output->wlr_output || !output->wlr_output->enabled) {
