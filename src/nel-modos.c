@@ -672,13 +672,23 @@ colocar(void *data)
 			}
 		}
 	} else if (n && es("escenario")) {
-		/* revision-errores: side column 12.5 % bigger (0.26/320/240 → 0.29/360/270); the active window starts
-		 * 24 px after the column (real_centrar keeps it inside), so they never overlap */
-		int col = n > 1 ? (z.width * 0.29f < 360 ? (int)(z.width * 0.29f) : 360) : 0;
-		real_centrar(vs[0], (struct wlr_box){ z.x + col + 24, z.y, z.width - col - 24, z.height });
+		/*
+		 * Side column sized by how many windows it holds (Manuel, 05-12): 1–2 → up to 480 px wide and
+		 * 320 high, 3 → 420/300, 4 or more → 360/270 (more does not fit in height on 1080 px). Never more
+		 * than 30 % of the width. The active window starts 24 px after the column (real_centrar keeps it
+		 * inside, narrowing it only if it does not fit), so they never overlap.
+		 */
 		int otros = n - 1, hueco = 10;
+		int ancho_max = otros <= 2 ? 480 : otros == 3 ? 420 : 360;
+		int alto_max = otros <= 2 ? 320 : otros == 3 ? 300 : 270;
+		int col = 0;
+		if (otros > 0) {
+			col = (int)(z.width * 0.30f);
+			col = col < ancho_max ? col : ancho_max;
+		}
+		real_centrar(vs[0], (struct wlr_box){ z.x + col + 24, z.y, z.width - col - 24, z.height });
 		int hh = otros ? (z.height - (otros - 1) * hueco) / otros : 0;
-		hh = hh > 270 ? 270 : hh;
+		hh = hh > alto_max ? alto_max : hh;
 		for (int i = 1; i < n; i++) {
 			struct wlr_box r = nel_anim_caja_visible(vs[i], vs[i]->current);
 			float s = r.width > 0 && r.height > 0 ? (float)col / r.width : 0.2f;
