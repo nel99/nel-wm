@@ -1141,8 +1141,13 @@ cursor_process_button_release(struct seat *seat, uint32_t button,
 {
 	struct server *server = seat->server;
 	if (!nel_bloqueada(server)) {
-		if (button == BTN_LEFT && nel_escala_soltar()) {
-			return false;
+		if (button == BTN_LEFT && nel_escala_arrastrando()) {
+			/* con la pastilla de la propia app, el soltar también le llega (la app vio el pulsar) */
+			bool de_app = nel_escala_arrastre_de_app();
+			nel_escala_soltar();
+			if (!de_app) {
+				return false;
+			}
 		}
 		if (nel_vista_boton(server, button, false)) {
 			return false;

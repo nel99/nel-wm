@@ -15,6 +15,7 @@
 #define _POSIX_C_SOURCE 200809L
 #include <errno.h>
 #include <fcntl.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -28,6 +29,7 @@
 #include "nel-anim.h"
 #include "nel-areas.h"
 #include "nel-barra.h"
+#include "nel-escala.h"
 #include "nel-vista.h"
 #include "nel-fundido.h"
 #include "view.h"
@@ -111,6 +113,8 @@ publicar(void *data)
 	escribir_json_texto(f, av ? view_get_string_prop(av, "app_id") : "");
 	fputs(", \"titulo\": ", f);
 	escribir_json_texto(f, av ? view_get_string_prop(av, "title") : "");
+	/* % de «Arrastrar» (0 = no se puede: maximizada, pantalla completa…): pastillas dibujadas por la app */
+	fprintf(f, ", \"escala\": %d", av ? (int)lround(nel_escala_porcentaje(av)) : 0);
 	fputs("}, \"modo\": ", f);
 	escribir_json_texto(f, modo_actual);
 	/* arrastrando o redimensionando una ventana: la isla no se abre sola al pasar por encima */
@@ -128,6 +132,14 @@ publicar(void *data)
 		interactivo ? "true" : "false", completa ? "true" : "false");
 	fclose(f);
 	rename(tmp, ruta_estado);
+}
+
+void
+nel_areas_publicar(struct server *server)
+{
+	if (!idle_src && ruta_estado[0]) {
+		idle_src = wl_event_loop_add_idle(server->wl_event_loop, publicar, server);
+	}
 }
 
 void
@@ -222,6 +234,10 @@ orden(struct server *server, const char *s)
 	}
 	if (nel_bloqueada(server)) {
 		wlr_log(WLR_INFO, "nel-areas: pantalla bloqueada: se ignora «%s»", s);
+		return;
+	}
+	if (!strncmp(s, "escala ", 7)) {
+		nel_escala_orden(s + 7);
 		return;
 	}
 	if (!strncmp(s, "app ", 4)) {

@@ -27,6 +27,9 @@ bool nel_escala_pulsar(struct view *view, uint32_t ms);
 bool nel_escala_mover(void);
 bool nel_escala_soltar(void);
 bool nel_escala_arrastrando(void);
+/* Pastilla dibujada por la propia app: órdenes «escala pulsar APP_ID» / «escala paso APP_ID ±1» de la FIFO */
+void nel_escala_orden(const char *s);
+bool nel_escala_arrastre_de_app(void);
 /* Rueda sobre la pastilla; durante 0,5 s la rueda sigue con esa ventana aunque la pastilla se mueva */
 void nel_escala_rueda(struct view *view, double delta, uint32_t ms);
 struct view *nel_escala_rueda_activa(uint32_t ms);

@@ -27,10 +27,12 @@
 #include <wlr/util/box.h>
 #include <wlr/util/log.h>
 #include "config/rcxml.h"
+#include <time.h>
 #include "common/scaled-font-buffer.h"
 #include "input/cursor.h"
 #include "input/keyboard.h"
 #include "labwc.h"
+#include "nel-areas.h"
 #include "nel-modos.h"
 #include "ssd.h"
 #include "view.h"
@@ -53,6 +55,7 @@ static struct {
 		struct view *view;
 		double x0, p0, ancho_max;
 		double pct;
+		bool de_app;	/* la pastilla la dibuja la propia app (orden «escala pulsar» por la FIFO) */
 	} arr;
 
 	/* último clic en una pastilla (doble clic) */
@@ -255,6 +258,9 @@ aplicar(struct view *view, double pct)
 	}
 	view_move_resize(view, geo);
 	nel_escala_rotulo(view, pct, vis);
+	if (!E.arr.view) {
+		nel_areas_publicar(E.server);	/* el % de la ventana activa, para las apps con pastilla propia */
+	}
 	view->nel_escala.ancho = cw;
 	view->nel_escala.alto = ch;
 	view->nel_escala.pct = pct;
@@ -531,10 +537,12 @@ nel_escala_soltar(void)
 		return false;
 	}
 	E.arr.view = NULL;
+	E.arr.de_app = false;
 	if (E.view == view) {			/* lo pendiente, ya */
 		E.view = NULL;
 		aplicar(view, E.objetivo);
 	}
+	nel_areas_publicar(E.server);
 	if (E.fantasma) {
 		wlr_scene_node_set_enabled(&E.fantasma->node, false);
 		wlr_scene_node_set_enabled(&E.fantasma_borde->node, false);
@@ -581,6 +589,60 @@ bool
 nel_escala_arrastrando(void)
 {
 	return E.arr.view != NULL;
+}
+
+bool
+nel_escala_arrastre_de_app(void)
+{
+	return E.arr.view && E.arr.de_app;
+}
+
+/* ---------------------------------------------------------------- pastilla dibujada por la app */
+/* la ventana activa, si es de esa app (las órdenes de la FIFO solo valen para la ventana que tiene el foco) */
+static struct view *
+activa_de_app(const char *app_id)
+{
+	struct view *v = E.server ? E.server->active_view : NULL;
+	if (!v || !v->mapped) {
+		return NULL;
+	}
+	const char *id = view_get_string_prop(v, "app_id");
+	return id && *id && !strcmp(id, app_id) ? v : NULL;
+}
+
+/*
+ * «escala pulsar APP_ID»: la app (p. ej. Nel Navegador, con barra de título propia) dibuja la pastilla
+ * «Arrastrar» y la acaban de pulsar: el arrastre sigue aquí como con la de la barra de Nel WM (el puntero ya
+ * no llega a la app hasta soltar, y el soltar sí le llega, para que no se quede con el botón «pulsado»).
+ * «escala paso APP_ID ±1»: la rueda sobre esa pastilla (un paso arriba o abajo).
+ */
+void
+nel_escala_orden(const char *s)
+{
+	char que[16], app[128];
+	int delta = 0;
+	int n = sscanf(s, "%15s %127s %d", que, app, &delta);
+	if (n < 2) {
+		return;
+	}
+	struct view *view = activa_de_app(app);
+	if (!view) {
+		wlr_log(WLR_DEBUG, "nel-escala: «%s»: la ventana activa no es de %s", que, app);
+		return;
+	}
+	if (!strcmp(que, "pulsar")) {
+		/* la orden llega un poco después del clic: si ya soltó, nada (si no, escalaría sin botón) */
+		if (E.arr.view || E.server->seat.seat->pointer_state.button_count == 0) {
+			return;
+		}
+		struct timespec t;
+		clock_gettime(CLOCK_MONOTONIC, &t);
+		nel_escala_pulsar(view, (uint32_t)(t.tv_sec * 1000 + t.tv_nsec / 1000000));
+		E.arr.de_app = E.arr.view != NULL;
+	} else if (!strcmp(que, "paso") && n == 3 && delta) {
+		/* ±1 = un paso de <nel><scale step> (como la rueda sobre la pastilla de Nel WM) */
+		nel_escala_paso(view, delta > 0 ? NEL_ESCALA_PASO : -NEL_ESCALA_PASO);
+	}
 }
 
 
