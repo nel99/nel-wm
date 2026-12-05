@@ -17,6 +17,9 @@ bool nel_barra_es_barra(struct wlr_scene_layer_surface_v1 *layer);
 bool nel_barra_ignora_zona(struct output *output);
 /* Tras recolocar las capas: volver a aplicar el desplazamiento de la barra */
 void nel_barra_tras_colocar(struct output *output);
+struct wlr_box;
+/* Rectangle of the dock (bottom waybar) in layout coordinates: minimize animates towards it */
+bool nel_barra_caja_dock(struct output *output, struct wlr_box *caja);
 /* Movimiento del puntero: borde inferior (250 ms) y salida de la barra (500 ms) */
 void nel_barra_movimiento(struct server *server);
 /*

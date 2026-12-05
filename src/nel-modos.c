@@ -33,7 +33,7 @@
 #include "view.h"
 #include "workspaces.h"
 
-#define DUR_MS 480
+#define DUR_MS 320	/* revision-errores: 480 → 320 (200–350 ms everywhere) */
 #define ALFA_ATENUAR 0.45f
 #define MARGEN 16
 
@@ -81,6 +81,7 @@ static struct {
 	struct wlr_scene_tree *raiz;	/* padre de las copias: abajo del todo en el área actual */
 	struct workspace *ws;
 	int64_t t0;
+	int dur;			/* ms of the running animation (nel_anim_duracion) */
 	bool animando;
 	bool pausado;
 	bool consumir_soltar;
@@ -257,6 +258,9 @@ mini_de(struct view *view)
 static void
 mostrar_real(struct view *view, bool si)
 {
+	if (si && nel_anim_ocultando(view)) {
+		return;		/* restoring/opening: the animation shows it when it ends (no double window) */
+	}
 	wlr_scene_node_set_enabled(&view->scene_tree->node, si && view->mapped && !view->minimized);
 }
 
@@ -431,7 +435,7 @@ static int
 tick(void *data)
 {
 	(void)data;
-	float lineal = (float)(ahora_ms() - M.t0) / DUR_MS;
+	float lineal = M.dur > 0 ? (float)(ahora_ms() - M.t0) / M.dur : 1.0f;
 	float p = nel_interpolar(lineal > 1.0f ? 1.0f : lineal);
 	struct mini *m;
 	wl_array_for_each(m, &M.minis) {
@@ -456,6 +460,9 @@ tick(void *data)
 		return 0;
 	}
 	M.animando = false;
+	if (M.dur > 0 && getenv("NEL_WM_STATS")) {
+		wlr_log(WLR_INFO, "nel-modos: animación de %d ms (pedidos %d)", (int)(ahora_ms() - M.t0), M.dur);
+	}
 	vuelos_fin(true);
 	/* copias que volvían a su ventana: ya están en su sitio, se va la copia y se ve la real */
 	bool vuelve = true;
@@ -493,6 +500,10 @@ static void
 animar(void)
 {
 	M.t0 = ahora_ms();
+	M.dur = nel_anim_duracion(DUR_MS);	/* respects <animations> off/reduced */
+	if (!M.minis.size && !M.vuelos.size && !M.alfas.size) {
+		M.dur = 0;			/* nothing moves (Libre): one tick to tidy up, not 40 wakeups */
+	}
 	M.animando = true;
 	wl_event_source_timer_update(M.timer, 1);
 }

@@ -118,6 +118,30 @@ alto_barra(struct output *output)
 	return alto > 0 ? alto + 4 : 0;
 }
 
+bool
+nel_barra_caja_dock(struct output *output, struct wlr_box *caja)
+{
+	/* the bottom waybar (the dock), in layout coordinates; false if there is none on this output */
+	if (!output || !output->layer_tree[0]) {
+		return false;
+	}
+	struct wlr_scene_node *nodo;
+	struct lab_layer_surface *sup;
+	PARA_CADA_BARRA(output, nodo, sup) {
+		struct wlr_layer_surface_v1 *ls = sup->scene_layer_surface->layer_surface;
+		if (!ls->namespace || strcmp(ls->namespace, "waybar") || !ls->surface->mapped) {
+			continue;
+		}
+		int lx, ly;
+		if (!wlr_scene_node_coords(nodo, &lx, &ly)) {
+			continue;
+		}
+		*caja = (struct wlr_box){ lx, ly, (int)ls->current.actual_width, (int)ls->current.actual_height };
+		return caja->width > 0 && caja->height > 0;
+	}
+	return false;
+}
+
 static void
 mover_barra(struct output *output, int desplaz)
 {

@@ -298,6 +298,12 @@ struct view {
 		int ancho, alto;	/* el tamaño pedido (la app puede ajustarlo un poco, p. ej. a su rejilla) */
 		int inicial_w, inicial_h;	/* tamaño (contenido) con el que se abrió: doble clic en la pastilla */
 	} nel_escala;
+	/*
+	 * Nel WM: where the taskbar (waybar wlr/taskbar) draws this window's button, in layout coordinates,
+	 * from wlr-foreign-toplevel set_rectangle. Minimize shrinks into it and restore grows out of it.
+	 * width == 0: unknown (then the centre of the bottom bar).
+	 */
+	struct wlr_box nel_icono;
 };
 
 struct view_query {

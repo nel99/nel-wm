@@ -24,6 +24,10 @@ extern bool nel_anim_sin_deslizar;
 
 /* La función de animación única: ease-out cúbica sobre [0, 1] */
 float nel_interpolar(float t);
+/* Duration of a Nel animation of «completa» ms with <animations> (off → 0, reduced → 120) */
+int nel_anim_duracion(int completa);
+/* True while an animation keeps the real window hidden (it shows it itself when it ends) */
+bool nel_anim_ocultando(struct view *view);
 
 /* Copias de ventanas reutilizables (las usa la vista de áreas) */
 struct nel_copia;

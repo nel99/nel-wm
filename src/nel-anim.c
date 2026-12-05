@@ -34,6 +34,7 @@
 #include "labwc.h"
 #include "nel-bloqueo.h"
 #include "nel-anim.h"
+#include "nel-barra.h"
 #include "ssd.h"
 #include "view.h"
 #include "workspaces.h"
@@ -431,6 +432,27 @@ duracion(int completa)
 	return (rc.nel_anim >= 2 ? completa : 120) * lento;
 }
 
+bool
+nel_anim_ocultando(struct view *view)
+{
+	/* an open/restore/maximize animation is showing a copy of this window and keeps the real one hidden
+	 * until it ends (then terminar() shows it): nobody else must show it meanwhile */
+	struct anim *a;
+	wl_list_for_each(a, &anims, link) {
+		if (a->view == view && a->oculto && a->oculto == &view->scene_tree->node) {
+			return true;
+		}
+	}
+	return false;
+}
+
+int
+nel_anim_duracion(int completa)
+{
+	/* the same rule for every Nel animation: <animations> off → 0 (no animation), reduced → 120 ms */
+	return rc.nel_anim <= 0 ? 0 : duracion(completa);
+}
+
 static struct anim *
 nueva(enum tipo tipo)
 {
@@ -518,10 +540,36 @@ escalar_centro(struct wlr_box b, float s)
 	return (struct wlr_box){ b.x + (b.width - w) / 2, b.y + (b.height - h) / 2, w, h };
 }
 
-/* Destino de minimizar: centro de la barra inferior de la salida de la ventana */
+/*
+ * Destino de minimizar (y origen de restaurar): el botón de la ventana en la barra de tareas, si la barra
+ * lo ha dicho (view->nel_icono, set_rectangle); la ventana encoge con su proporción hasta el alto del
+ * botón, centrada en él. Si no: centro de la barra inferior de la salida de la ventana.
+ */
 static struct wlr_box
 caja_barra(struct view *view, struct wlr_box b)
 {
+	struct wlr_box ic = view->nel_icono;
+	if (ic.width > 0 && ic.height > 0 && b.width > 0 && b.height > 0) {
+		int h = ic.height, w = (int)((double)b.width * h / b.height);
+		if (w > ic.width) {
+			w = ic.width;
+			h = (int)((double)b.height * w / b.width);
+		}
+		w = w < 1 ? 1 : w;
+		h = h < 1 ? 1 : h;
+		return (struct wlr_box){ ic.x + (ic.width - w) / 2, ic.y + (ic.height - h) / 2, w, h };
+	}
+	/*
+	 * waybar 0.12 does not send set_rectangle: go to the open-apps zone of the dock (its buttons sit at
+	 * the right end, just before the clock), resting on top of the dock: the copy is drawn below the
+	 * layers, so aiming at the middle of the dock hid the end of the effect behind it
+	 */
+	struct wlr_box dock;
+	if (b.width > 0 && b.height > 0 && nel_barra_caja_dock(view->output, &dock)) {
+		int h = dock.height * 2 / 3, w = (int)((double)b.width * h / b.height);
+		int cx = dock.x + dock.width - 150, abajo = dock.y + 6;
+		return (struct wlr_box){ cx - w / 2, abajo - h, w < 1 ? 1 : w, h < 1 ? 1 : h };
+	}
 	struct wlr_box out = { 0 };
 	if (view->output && view->output->wlr_output) {
 		wlr_output_layout_get_box(g_server->output_layout,
@@ -578,7 +626,8 @@ nel_anim_view_map(struct view *view)
 	cortar_view(view);
 	struct anim *a = nueva(nel_anim_pista == NEL_PISTA_RESTAURAR ? RESTAURAR : ABRIR);
 	a->view = view;
-	a->dur_ms = duracion(200);
+	/* restore travels from the dock: a bit longer (same curve) */
+	a->dur_ms = duracion(a->tipo == RESTAURAR ? 280 : 200);
 	ocultar(a, &view->scene_tree->node);
 	/* la primera imagen llega en el mismo commit: capturar cuando termine de procesarse */
 	a->idle = wl_event_loop_add_idle(g_server->wl_event_loop, idle_abrir, a);
@@ -595,7 +644,7 @@ nel_anim_view_unmap(struct view *view)
 	struct anim *a = nueva(minimizar ? MINIMIZAR : CERRAR);
 	/* ligada a la ventana: si vuelve a abrirse/restaurarse, esta copia se corta en seco */
 	a->view = view;
-	a->dur_ms = duracion(200);
+	a->dur_ms = duracion(minimizar ? 280 : 200);	/* minimize travels to the dock */
 	crear_copia(a, &view->scene_tree->node);
 	if (a->elementos.size == 0) {
 		terminar(a);

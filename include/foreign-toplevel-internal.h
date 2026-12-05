@@ -20,6 +20,7 @@ struct foreign_toplevel {
 			struct wl_listener request_fullscreen;
 			struct wl_listener request_activate;
 			struct wl_listener request_close;
+			struct wl_listener set_rectangle;	/* Nel WM: taskbar button of the window */
 			struct wl_listener handle_destroy;
 		} on;
 

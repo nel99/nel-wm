@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-only
 #include <assert.h>
+#include <scenefx/types/wlr_scene.h>
 #include <wlr/types/wlr_foreign_toplevel_management_v1.h>
+#include <wlr/util/log.h>
 #include "common/macros.h"
 #include "labwc.h"
 #include "view.h"
@@ -58,6 +60,56 @@ handle_request_close(struct wl_listener *listener, void *data)
 	foreign_request_close(toplevel);
 }
 
+static struct wlr_scene_node *
+nodo_de_superficie(struct wlr_scene_tree *tree, struct wlr_surface *surface)
+{
+	struct wlr_scene_node *hijo;
+	wl_list_for_each(hijo, &tree->children, link) {
+		if (hijo->type == WLR_SCENE_NODE_BUFFER) {
+			struct wlr_scene_surface *ss =
+				wlr_scene_surface_try_from_buffer(wlr_scene_buffer_from_node(hijo));
+			if (ss && ss->surface == surface) {
+				return hijo;
+			}
+		} else if (hijo->type == WLR_SCENE_NODE_TREE) {
+			struct wlr_scene_node *n =
+				nodo_de_superficie(wlr_scene_tree_from_node(hijo), surface);
+			if (n) {
+				return n;
+			}
+		}
+	}
+	return NULL;
+}
+
+/*
+ * Nel WM: the taskbar tells where it draws the button of this window (rectangle relative to one of its
+ * surfaces). Convert it to layout coordinates with the scene node of that surface: minimize animates
+ * into it (nel-anim.c). An empty rectangle means «no button» (the taskbar hid it).
+ */
+static void
+handle_set_rectangle(struct wl_listener *listener, void *data)
+{
+	struct foreign_toplevel *toplevel = wl_container_of(
+		listener, toplevel, wlr_toplevel.on.set_rectangle);
+	struct wlr_foreign_toplevel_handle_v1_set_rectangle_event *event = data;
+	struct view *view = toplevel->view;
+	view->nel_icono = (struct wlr_box){ 0 };
+	if (!event->surface || event->width <= 0 || event->height <= 0) {
+		return;
+	}
+	/* the scene buffer of that surface: search the scene (only when the taskbar changes) */
+	struct wlr_scene_node *nodo = view->server->scene
+		? nodo_de_superficie(&view->server->scene->tree, event->surface) : NULL;
+	int lx, ly;
+	if (!nodo || !wlr_scene_node_coords(nodo, &lx, &ly)) {
+		return;
+	}
+	view->nel_icono = (struct wlr_box){ lx + event->x, ly + event->y, event->width, event->height };
+	wlr_log(WLR_DEBUG, "nel: icono de «%s» en %d,%d %dx%d", view_get_string_prop(view, "app_id"),
+		view->nel_icono.x, view->nel_icono.y, view->nel_icono.width, view->nel_icono.height);
+}
+
 static void
 handle_handle_destroy(struct wl_listener *listener, void *data)
 {
@@ -70,6 +122,7 @@ handle_handle_destroy(struct wl_listener *listener, void *data)
 	wl_list_remove(&wlr_toplevel->on.request_fullscreen.link);
 	wl_list_remove(&wlr_toplevel->on.request_activate.link);
 	wl_list_remove(&wlr_toplevel->on.request_close.link);
+	wl_list_remove(&wlr_toplevel->on.set_rectangle.link);
 	wl_list_remove(&wlr_toplevel->on.handle_destroy.link);
 	wlr_toplevel->handle = NULL;
 }
@@ -248,6 +301,7 @@ wlr_foreign_toplevel_init(struct foreign_toplevel *toplevel)
 	CONNECT_SIGNAL(wlr_toplevel->handle, &wlr_toplevel->on, request_fullscreen);
 	CONNECT_SIGNAL(wlr_toplevel->handle, &wlr_toplevel->on, request_activate);
 	CONNECT_SIGNAL(wlr_toplevel->handle, &wlr_toplevel->on, request_close);
+	CONNECT_SIGNAL(wlr_toplevel->handle, &wlr_toplevel->on, set_rectangle);
 	wlr_toplevel->on.handle_destroy.notify = handle_handle_destroy;
 	wl_signal_add(&wlr_toplevel->handle->events.destroy, &wlr_toplevel->on.handle_destroy);
 
