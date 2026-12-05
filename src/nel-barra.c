@@ -133,9 +133,44 @@ mover_barra(struct output *output, int desplaz)
 	output->nel_barra.desplaz = desplaz;
 }
 
+/*
+ * The isla (namespace «nel-isla») and the top bar (waybar) share the top layer, where the surface mapped
+ * last is drawn on top. At login waybar sometimes finished after the isla and covered it completely
+ * (the process was alive but invisible until it was started again from Ajustes). Keep the isla just
+ * above the highest waybar of its layer; other Nel panels above it (areas…) keep their place.
+ */
+static void
+isla_sobre_barra(struct output *output)
+{
+	for (int c = ZWLR_LAYER_SHELL_V1_LAYER_BOTTOM; c <= ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY; c++) {
+		struct wlr_scene_node *nodo, *isla = NULL, *barra = NULL;
+		bool barra_encima = false;
+		wl_list_for_each(nodo, &output->layer_tree[c]->children, link) {      /* bottom → top */
+			struct lab_layer_surface *sup = capa_de(nodo);
+			const char *ns = sup ? sup->scene_layer_surface->layer_surface->namespace : NULL;
+			if (!ns) {
+				continue;
+			}
+			if (!strcmp(ns, "nel-isla")) {
+				isla = nodo;
+				barra_encima = false;
+			} else if (!strcmp(ns, "waybar")) {
+				barra = nodo;
+				barra_encima = isla != NULL;
+			}
+		}
+		if (isla && barra && barra_encima) {
+			wlr_scene_node_place_above(isla, barra);
+			wlr_log(WLR_INFO, "nel-barra: isla puesta encima de la barra");
+		}
+	}
+}
+
 void
 nel_barra_tras_colocar(struct output *output)
 {
+	isla_sobre_barra(output);
+
 	/* layers_arrange acaba de poner la barra en su sitio (desplazamiento 0) */
 	int d = output->nel_barra.desplaz;
 	output->nel_barra.desplaz = 0;
