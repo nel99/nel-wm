@@ -672,11 +672,13 @@ colocar(void *data)
 			}
 		}
 	} else if (n && es("escenario")) {
-		int col = n > 1 ? (z.width * 0.26f < 320 ? (int)(z.width * 0.26f) : 320) : 0;   /* 0.10.1: más grandes */
+		/* revision-errores: side column 12.5 % bigger (0.26/320/240 → 0.29/360/270); the active window starts
+		 * 24 px after the column (real_centrar keeps it inside), so they never overlap */
+		int col = n > 1 ? (z.width * 0.29f < 360 ? (int)(z.width * 0.29f) : 360) : 0;
 		real_centrar(vs[0], (struct wlr_box){ z.x + col + 24, z.y, z.width - col - 24, z.height });
 		int otros = n - 1, hueco = 10;
 		int hh = otros ? (z.height - (otros - 1) * hueco) / otros : 0;
-		hh = hh > 240 ? 240 : hh;
+		hh = hh > 270 ? 270 : hh;
 		for (int i = 1; i < n; i++) {
 			struct wlr_box r = nel_anim_caja_visible(vs[i], vs[i]->current);
 			float s = r.width > 0 && r.height > 0 ? (float)col / r.width : 0.2f;
