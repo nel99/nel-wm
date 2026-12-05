@@ -467,7 +467,9 @@ static int
 tick(void *data)
 {
 	(void)data;
-	float lineal = (float)(ahora_ms() - V.t0) / (float)(DURACION_MS * V.lento);
+	/* <animations>: off → shown at once, reduced → 120 ms (nel_anim_duracion) */
+	int dur = nel_anim_duracion(DURACION_MS) * V.lento;
+	float lineal = dur > 0 ? (float)(ahora_ms() - V.t0) / (float)dur : 1.0f;
 	float p = nel_interpolar(lineal);
 	if (V.fase == ABRIENDO) {
 		dibujar(p);

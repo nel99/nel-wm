@@ -74,7 +74,8 @@ tick(void *data)
 		F.fundiendo = true;
 		F.t0 = ahora_ms();
 	}
-	float lineal = (float)(ahora_ms() - F.t0) / (float)FUNDIDO_MS;
+	int dur = nel_anim_duracion(FUNDIDO_MS);	/* <animations> off/reduced */
+	float lineal = dur > 0 ? (float)(ahora_ms() - F.t0) / (float)dur : 1.0f;
 	float p = nel_interpolar(lineal);
 	struct copia_capa *c;
 	wl_array_for_each(c, &F.copias) {
