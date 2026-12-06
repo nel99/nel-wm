@@ -28,6 +28,7 @@
 #include "labwc.h"
 #include "nel-anim.h"
 #include "nel-areas.h"
+#include "input/keyboard.h"
 #include "nel-barra.h"
 #include "nel-escala.h"
 #include "nel-vista.h"
@@ -219,6 +220,44 @@ orden_app(struct server *server, const char *lista)
 	wlr_log(WLR_INFO, "nel-areas: app %s: no hay ventanas", ids[0]);
 }
 
+/*
+ * «teclado DISTRIBUCIÓN [VARIANTE]» (Nel Ajustes › Teclado y ratón): labwc solo lee XKB_DEFAULT_* del archivo
+ * environment al arrancar; esto cambia la distribución de la sesión en marcha (los teclados se reconfiguran con
+ * las variables nuevas). Lo que se guarda para la próxima vez lo escribe Nel Ajustes en environment.
+ */
+static void
+orden_teclado(struct server *server, const char *s)
+{
+	char dist[64] = "", variante[64] = "";
+	if (sscanf(s, "%63s %63s", dist, variante) < 1) {
+		return;
+	}
+	for (const char *p = dist; *p; p++) {
+		if (!strchr("abcdefghijklmnopqrstuvwxyz0123456789_,", *p)) {
+			wlr_log(WLR_INFO, "nel-areas: distribución no válida «%s»", dist);
+			return;
+		}
+	}
+	for (const char *p = variante; *p; p++) {
+		if (!strchr("abcdefghijklmnopqrstuvwxyz0123456789_,-", *p)) {
+			wlr_log(WLR_INFO, "nel-areas: variante no válida «%s»", variante);
+			return;
+		}
+	}
+	setenv("XKB_DEFAULT_LAYOUT", dist, 1);
+	if (*variante) {
+		setenv("XKB_DEFAULT_VARIANT", variante, 1);
+	} else {
+		unsetenv("XKB_DEFAULT_VARIANT");
+	}
+	seat_reconfigure(server);
+	/* the keyboard the clients see is the group's: it gets the new keymap too */
+	if (server->seat.keyboard_group) {
+		keyboard_configure(&server->seat, &server->seat.keyboard_group->keyboard, false);
+	}
+	wlr_log(WLR_INFO, "nel-areas: teclado «%s» «%s»", dist, variante);
+}
+
 static void
 orden(struct server *server, const char *s)
 {
@@ -234,6 +273,10 @@ orden(struct server *server, const char *s)
 	}
 	if (nel_bloqueada(server)) {
 		wlr_log(WLR_INFO, "nel-areas: pantalla bloqueada: se ignora «%s»", s);
+		return;
+	}
+	if (!strncmp(s, "teclado ", 8)) {
+		orden_teclado(server, s + 8);
 		return;
 	}
 	if (!strncmp(s, "escala ", 7)) {
