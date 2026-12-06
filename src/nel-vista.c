@@ -154,10 +154,11 @@ color_alfa(struct wlr_scene_rect *r, float base[4], float alfa)
 }
 
 static float COL_VELO[4] = { 0, 0, 0, 0.35f };
-static float COL_FONDO[4] = { 0.10f, 0.10f, 0.10f, 0.10f };
-static float COL_FONDO_SEL[4] = { 0.16f, 0.16f, 0.16f, 0.16f };	/* brillo de la elegida (premultiplicado) */
+/* recuadros de las áreas: más claros que el velo (también los atenuados) para que con fondos claros se distingan */
+static float COL_FONDO[4] = { 0.22f, 0.22f, 0.22f, 0.22f };
+static float COL_FONDO_SEL[4] = { 0.28f, 0.28f, 0.28f, 0.28f };	/* brillo de la elegida (premultiplicado) */
 static float COL_ACTUAL[4] = { 0.40f, 0.40f, 0.40f, 0.40f };	/* marco tenue del área actual */
-static float COL_ATENUAR[4] = { 0, 0, 0, 0.45f };
+static float COL_ATENUAR[4] = { 0, 0, 0, 0.15f };
 
 /* p: 0 = pantalla normal, 1 = vista abierta (para el área «foco» de la animación) */
 static void
@@ -557,9 +558,10 @@ abrir(struct server *server, enum modo modo)
 	if (nel_blur_mode() > 0) {
 		wlr_scene_rect_set_backdrop_blur(V.velo, true);
 		wlr_scene_rect_set_backdrop_blur_optimized(V.velo, true);
-		V.velo_alfa = COL_VELO[3];
+		/* vista de áreas más negra: con fondos claros los recuadros no se distinguían */
+		V.velo_alfa = modo == MODO_AREAS ? 0.65f : COL_VELO[3];
 	} else {
-		V.velo_alfa = 0.88f;
+		V.velo_alfa = modo == MODO_AREAS ? 0.94f : 0.88f;
 	}
 	/* los modos de ventana se apartan: aquí se copian las ventanas reales tal cual */
 	nel_modos_pausar(true);
