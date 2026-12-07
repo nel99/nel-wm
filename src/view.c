@@ -13,6 +13,7 @@
 #include "foreign-toplevel.h"
 #include "input/keyboard.h"
 #include "labwc.h"
+#include "nel-pantalla.h"
 #include "menu/menu.h"
 #include "osd.h"
 #include "output-state.h"
@@ -1871,6 +1872,8 @@ view_adjust_for_layout_change(struct view *view)
 	}
 
 	if (!is_floating) {
+		/* Nel WM: the size it goes back to must also fit a rotated screen */
+		nel_pantalla_encajar(view, &view->natural_geometry);
 		view_apply_special_geometry(view);
 	} else if (use_natural) {
 		/*
@@ -1881,8 +1884,10 @@ view_adjust_for_layout_change(struct view *view)
 	} else {
 		/* Otherwise, just ensure the view is on screen. */
 		struct wlr_box geometry = view->pending;
+		/* Nel WM: fitted in fully if the screen changed size (rotated) */
+		bool encajada = nel_pantalla_encajar(view, &geometry);
 		if (adjust_floating_geometry(view, &geometry,
-					/* midpoint_visibility */ true)) {
+					/* midpoint_visibility */ true) || encajada) {
 			view_move_resize(view, geometry);
 		}
 	}

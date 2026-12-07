@@ -21,6 +21,7 @@ labwc_sources = files(
   'nel-areas.c',
   'nel-vista.c',
   'nel-barra.c',
+  'nel-pantalla.c',
   'node.c',
   'osd.c',
   'osd-field.c',

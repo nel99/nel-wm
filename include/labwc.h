@@ -422,6 +422,11 @@ struct output {
 		int desde, hacia;	/* animación del desplazamiento */
 		int64_t t0;
 	} nel_barra;
+	/*
+	 * Nel WM: this output's box in the layout the last time all views were arranged (src/nel-pantalla.c).
+	 * If it changes size (rotated, other resolution), floating windows are fitted in again. 0 = not yet.
+	 */
+	struct wlr_box nel_caja;
 	struct wlr_scene_buffer *workspace_osd;
 	/* In output-relative scene coordinates */
 	struct wlr_box usable_area;

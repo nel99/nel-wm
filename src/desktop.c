@@ -5,6 +5,7 @@
 #include "common/surface-helpers.h"
 #include "dnd.h"
 #include "labwc.h"
+#include "nel-pantalla.h"
 #include "layers.h"
 #include "node.h"
 #include "osd.h"
@@ -37,6 +38,8 @@ desktop_arrange_all_views(struct server *server)
 			view_adjust_for_layout_change(view);
 		}
 	}
+	/* Nel WM: the sizes the views are arranged for now (src/nel-pantalla.c) */
+	nel_pantalla_recordar(server);
 }
 
 void
