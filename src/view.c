@@ -1786,6 +1786,8 @@ update_last_layout_geometry(struct view *view)
 	} else {
 		view->last_layout_geometry = view->natural_geometry;
 	}
+	/* Nel WM: the output size it was for (before this layout change) */
+	view->nel_caja_layout = output_is_usable(view->output) ? view->output->nel_caja : (struct wlr_box){0};
 }
 
 static bool
@@ -1873,19 +1875,23 @@ view_adjust_for_layout_change(struct view *view)
 
 	if (!is_floating) {
 		/* Nel WM: the size it goes back to must also fit a rotated screen */
-		nel_pantalla_encajar(view, &view->natural_geometry);
+		nel_pantalla_encajar(view, NULL, &view->natural_geometry);
 		view_apply_special_geometry(view);
 	} else if (use_natural) {
 		/*
 		 * Move the window to its natural location, because
 		 * we are trying to restore a prior layout.
 		 */
+		/* Nel WM: unless the screen is still another size (rotated): then fitted in */
+		if (!wlr_box_empty(&view->nel_caja_layout)) {
+			nel_pantalla_encajar(view, &view->nel_caja_layout, &view->natural_geometry);
+		}
 		view_apply_natural_geometry(view);
 	} else {
 		/* Otherwise, just ensure the view is on screen. */
 		struct wlr_box geometry = view->pending;
 		/* Nel WM: fitted in fully if the screen changed size (rotated) */
-		bool encajada = nel_pantalla_encajar(view, &geometry);
+		bool encajada = nel_pantalla_encajar(view, NULL, &geometry);
 		if (adjust_floating_geometry(view, &geometry,
 					/* midpoint_visibility */ true) || encajada) {
 			view_move_resize(view, geometry);

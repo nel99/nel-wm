@@ -304,6 +304,8 @@ struct view {
 	 * width == 0: unknown (then the centre of the bottom bar).
 	 */
 	struct wlr_box nel_icono;
+	/* Nel WM: output box last_layout_geometry was taken for (src/nel-pantalla.c) */
+	struct wlr_box nel_caja_layout;
 };
 
 struct view_query {

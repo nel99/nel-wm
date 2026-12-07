@@ -7,6 +7,9 @@
  * (its centre at the same fraction of the screen), is shrunk to the usable area if it is too big (with its
  * decorations, never below the minimum the app asks for) and is pushed fully inside the usable area.
  * Only sizes count: a change of the usable area alone (the bar appears or hides) does not move anything.
+ * labwc re-applies the geometry from before a layout change (view->last_layout_geometry) at every later
+ * arrange; Nel WM remembers which output size it was for (view->nel_caja_layout) and fits it in too while the
+ * screen is still rotated, so the window does not jump back half outside when the bar restarts.
  */
 #include "nel-pantalla.h"
 #include <wlr/types/wlr_output_layout.h>
@@ -28,13 +31,13 @@ dentro(int pos, int largo, int min, int max)
 }
 
 bool
-nel_pantalla_encajar(struct view *view, struct wlr_box *geo)
+nel_pantalla_encajar(struct view *view, const struct wlr_box *desde, struct wlr_box *geo)
 {
 	struct output *output = view->output;
 	if (!output_is_usable(output) || wlr_box_empty(geo)) {
 		return false;
 	}
-	struct wlr_box antes = output->nel_caja;
+	struct wlr_box antes = desde ? *desde : output->nel_caja;
 	struct wlr_box ahora;
 	wlr_output_layout_get_box(view->server->output_layout, output->wlr_output, &ahora);
 	if (wlr_box_empty(&antes) || wlr_box_empty(&ahora)
