@@ -441,6 +441,24 @@ tick(void *data)
 	return 0;
 }
 
+/* antes de dibujar cada fotograma (output.c): cada animación en marcha, colocada para la hora de ese fotograma
+ * (el temporizador de 8 ms va desfasado con la pantalla; él solo termina las animaciones) */
+void
+nel_anim_fotograma(void)
+{
+	int64_t t = ahora_ms();
+	struct anim *a;
+	wl_list_for_each(a, &anims, link) {
+		if (a->t0 == 0) {
+			continue;
+		}
+		float lineal = (float)(t - a->t0) / (float)a->dur_ms;
+		if (lineal < 1.0f) {
+			aplicar(a, nel_interpolar(lineal));
+		}
+	}
+}
+
 void
 nel_anim_frame(void)
 {

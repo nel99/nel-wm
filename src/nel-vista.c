@@ -464,6 +464,21 @@ maquetar_ventanas(void)
 	}
 }
 
+/* antes de dibujar cada fotograma (output.c): abrir/cerrar colocados para la hora de ese fotograma */
+void
+nel_vista_fotograma(void)
+{
+	if (V.fase != ABRIENDO && V.fase != CERRANDO) {
+		return;
+	}
+	int dur = nel_anim_duracion(DURACION_MS) * V.lento;
+	float lineal = dur > 0 ? (float)(ahora_ms() - V.t0) / (float)dur : 1.0f;
+	if (lineal < 1.0f) {
+		float p = nel_interpolar(lineal);
+		dibujar(V.fase == ABRIENDO ? p : 1.0f - p);
+	}
+}
+
 static int
 tick(void *data)
 {

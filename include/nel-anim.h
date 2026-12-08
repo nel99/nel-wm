@@ -69,5 +69,7 @@ bool nel_anim_workspace(struct server *server, struct workspace *desde, struct w
 
 /* Llamar tras cada fotograma enviado (cuenta fotogramas por animación) */
 void nel_anim_frame(void);
+/* output.c, before rendering each frame: running animations placed for that frame's time */
+void nel_anim_fotograma(void);
 
 #endif

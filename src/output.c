@@ -24,7 +24,9 @@
 #include "common/scene-helpers.h"
 #include "labwc.h"
 #include "layers.h"
+#include "nel-anim.h"
 #include "nel-modos.h"
+#include "nel-vista.h"
 #include "node.h"
 #include "output-state.h"
 #include "output-virtual.h"
@@ -136,6 +138,8 @@ output_frame_notify(struct wl_listener *listener, void *data)
 	}
 
 	nel_modos_fotograma();
+	nel_anim_fotograma();
+	nel_vista_fotograma();
 
 	if (output->gamma_lut_changed) {
 		/*

@@ -25,5 +25,7 @@ bool nel_vista_tecla(struct server *server, xkb_keysym_t sym, bool pulsado);
 void nel_vista_view_destroy(struct view *view);
 /* Tras cada fotograma enviado (recuento con NEL_WM_STATS) */
 void nel_vista_frame(void);
+/* output.c, before rendering each frame: opening/closing placed for that frame's time */
+void nel_vista_fotograma(void);
 
 #endif
