@@ -396,8 +396,15 @@ mini_poner(struct view *view, struct wlr_box hacia, float alfa, int orden)
 	struct mini *m = mini_de(view);
 	if (!m) {
 		struct wlr_box real = nel_anim_caja_visible(view, view->current);
-		if (real.width <= 0 || real.height <= 0 || !view->scene_tree->node.enabled) {
+		/* en vuelo (p. ej. volviendo a su sitio al cambiar de modo) la real está oculta pero dibujada */
+		struct vuelo *vu = vuelo_de(view);
+		if (real.width <= 0 || real.height <= 0 || (!view->scene_tree->node.enabled && !vu)) {
 			return;			/* sin imagen que copiar (aún no se ha dibujado) */
+		}
+		struct wlr_box desde = real;
+		if (vu) {
+			desde = vu->ahora;	/* la copia sale de donde iba el vuelo */
+			vuelo_fin(vu, false);
 		}
 		struct nel_copia *c = nel_copia_crear_recortada(M.raiz, &view->scene_tree->node, real);
 		if (nel_copia_vacia(c)) {
@@ -409,8 +416,9 @@ mini_poner(struct view *view, struct wlr_box hacia, float alfa, int orden)
 			nel_copia_destruir(c);
 			return;
 		}
-		*m = (struct mini){ .view = view, .copia = c, .base = real, .desde = real, .ahora = real,
+		*m = (struct mini){ .view = view, .copia = c, .base = real, .desde = desde, .ahora = desde,
 			.a_desde = 1.0f, .a_ahora = 1.0f };
+		nel_copia_colocar(c, desde, 1.0f);
 		mostrar_real(view, false);
 	}
 	m->desde = m->ahora;
