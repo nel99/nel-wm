@@ -24,6 +24,7 @@
 #include "common/scene-helpers.h"
 #include "labwc.h"
 #include "layers.h"
+#include "nel-modos.h"
 #include "node.h"
 #include "output-state.h"
 #include "output-virtual.h"
@@ -133,6 +134,8 @@ output_frame_notify(struct wl_listener *listener, void *data)
 		wlr_log(WLR_INFO, "Failed to render new frame: no scene-output");
 		return;
 	}
+
+	nel_modos_fotograma();
 
 	if (output->gamma_lut_changed) {
 		/*

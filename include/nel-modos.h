@@ -24,6 +24,8 @@ void nel_modos_arrastrada(struct view *view);
 void nel_modos_view_destroy(struct view *view);
 /* Commit de la ventana o sombra rehecha: lo nuevo de una ventana atenuada se atenúa también */
 void nel_modos_retocar(struct view *view);
+/* output.c, before rendering each frame: places the running animation for that frame's time */
+void nel_modos_fotograma(void);
 /* Recarga de la configuración: devolver las piezas antes (antes = true) y volver a atenuar después */
 void nel_modos_recarga(bool antes);
 

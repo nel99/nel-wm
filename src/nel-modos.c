@@ -36,6 +36,7 @@
 #include "view.h"
 #include "workspaces.h"
 
+#define ESPERA_MS 250	/* lo más que una copia espera al final a que la app dibuje su tamaño nuevo */
 #define DUR_MS 320	/* revision-errores: 480 → 320 (200–350 ms everywhere) */
 #define ALFA_ATENUAR 0.45f
 #define MARGEN 16
@@ -337,18 +338,25 @@ vuelo_fin(struct vuelo *v, bool mostrar)
 	M.vuelos.size -= sizeof(*v);
 }
 
+static bool
+misma_caja(struct wlr_box a, struct wlr_box b)
+{
+	return a.x == b.x && a.y == b.y && a.width == b.width && a.height == b.height;
+}
+
+/* ¿la app ya ha entregado la geometría que se le pidió? (sin configure pendiente) */
+static bool
+real_lista(struct view *view)
+{
+	return !view || !view->mapped || misma_caja(view->current, view->pending);
+}
+
 static void
 vuelos_fin(bool mostrar)
 {
 	while (M.vuelos.size) {
 		vuelo_fin((struct vuelo *)M.vuelos.data, mostrar);
 	}
-}
-
-static bool
-misma_caja(struct wlr_box a, struct wlr_box b)
-{
-	return a.x == b.x && a.y == b.y && a.width == b.width && a.height == b.height;
 }
 
 /* la real «view» pasa de «desde» a «hacia» (cajas visibles): copia que se desliza, real oculta mientras tanto */
@@ -556,12 +564,44 @@ ordenar_minis(void)
 }
 
 /* ---------------------------------------------------------------- animación (copias + atenuación) */
-static int
-tick(void *data)
+/*
+ * Curva de los modos: cubic-bezier(0.4, 0, 0.2, 1) (la «estándar» de Material). La ease-out cúbica de
+ * nel_interpolar arranca a 3× la velocidad media: en los cambios de modo (recorridos de cientos de px) el primer
+ * fotograma saltaba ~180 px y luego se arrastraba. Esta acelera en el primer cuarto y frena igual de suave.
+ */
+static float
+curva_modos(float x)
 {
-	(void)data;
-	float lineal = M.dur > 0 ? (float)(ahora_ms() - M.t0) / M.dur : 1.0f;
-	float p = nel_interpolar(lineal > 1.0f ? 1.0f : lineal);
+	if (x <= 0.0f) {
+		return 0.0f;
+	}
+	if (x >= 1.0f) {
+		return 1.0f;
+	}
+	const float x1 = 0.4f, y1 = 0.0f, x2 = 0.2f, y2 = 1.0f;
+	float t = x;
+	for (int i = 0; i < 8; i++) {		/* Newton: el t de la curva cuya x es «x» */
+		float u = 1.0f - t;
+		float bx = 3 * u * u * t * x1 + 3 * u * t * t * x2 + t * t * t - x;
+		float dx = 3 * u * u * x1 + 6 * u * t * (x2 - x1) + 3 * t * t * (1.0f - x2);
+		if (bx > -1e-4f && bx < 1e-4f) {
+			break;
+		}
+		if (dx > 1e-6f) {
+			t -= bx / dx;
+		}
+		t = t < 0.0f ? 0.0f : t > 1.0f ? 1.0f : t;
+	}
+	float u = 1.0f - t;
+	return 3 * u * u * t * y1 + 3 * u * t * t * y2 + t * t * t;
+}
+
+/* coloca copias, opacidades y vuelos para el instante «t»; devuelve el avance lineal (≥1 = terminado) */
+static float
+avanzar(int64_t t)
+{
+	float lineal = M.dur > 0 ? (float)(t - M.t0) / M.dur : 1.0f;
+	float p = curva_modos(lineal > 1.0f ? 1.0f : lineal);
 	struct mini *m;
 	wl_array_for_each(m, &M.minis) {
 		m->ahora = (struct wlr_box){ mezcla(m->desde.x, m->hacia.x, p), mezcla(m->desde.y, m->hacia.y, p),
@@ -583,26 +623,73 @@ tick(void *data)
 		nel_copia_colocar(vu->copia, vu->ahora, (av ? av->ahora : 1.0f) / vu->a0);
 	}
 	pintar_alfas();
+	return lineal;
+}
+
+/*
+ * Justo antes de dibujar cada fotograma (output.c): todo se coloca para la hora de ESE fotograma. Con solo el
+ * temporizador de 8 ms, cada fotograma (16,7 ms a 60 Hz) enseñaba un estado de 0 a 8 ms de antigüedad, distinta
+ * cada vez: al principio de la curva (lo más rápido) eran saltos de hasta ~40 px y el movimiento temblaba.
+ */
+void
+nel_modos_fotograma(void)
+{
+	if (M.animando && M.dur > 0) {
+		avanzar(ahora_ms());
+	}
+}
+
+static int
+tick(void *data)
+{
+	(void)data;
+	float lineal = avanzar(ahora_ms());
+	struct mini *m;
+	struct alfa_vista *a;
 	if (lineal < 1.0f) {
+		wl_event_source_timer_update(M.timer, 8);
+		return 0;
+	}
+	/*
+	 * Aterrizar: la copia deja paso a la real solo cuando la app ya ha dibujado su tamaño nuevo (si no, se veía
+	 * un fotograma con el tamaño viejo y luego el salto). Como mucho ESPERA_MS después del final.
+	 */
+	bool tarde = ahora_ms() - M.t0 - M.dur > ESPERA_MS, espera = false;
+	for (size_t i = 0; i < M.vuelos.size / sizeof(struct vuelo);) {
+		struct vuelo *vu = &((struct vuelo *)M.vuelos.data)[i];
+		if (tarde || real_lista(vu->view)) {
+			if (getenv("NEL_WM_STATS")) {
+				wlr_log(WLR_INFO, "nel-modos: aterriza %s tras %d ms%s",
+					vu->view ? view_get_string_prop(vu->view, "app_id") : "?",
+					(int)(ahora_ms() - M.t0 - M.dur), tarde ? " (sin esperar más)" : "");
+			}
+			vuelo_fin(vu, true);	/* pone la última en su hueco: no avanzar */
+		} else {
+			espera = true;
+			i++;
+		}
+	}
+	/* copias que volvían a su ventana: ya están en su sitio, se va la copia y se ve la real */
+	bool vuelve = true;
+	while (vuelve) {
+		vuelve = false;
+		wl_array_for_each(m, &M.minis) {
+			if (m->volver && (tarde || real_lista(m->view))) {
+				mini_quitar(m, true);
+				vuelve = true;
+				break;
+			} else if (m->volver) {
+				espera = true;
+			}
+		}
+	}
+	if (espera) {
 		wl_event_source_timer_update(M.timer, 8);
 		return 0;
 	}
 	M.animando = false;
 	if (M.dur > 0 && getenv("NEL_WM_STATS")) {
 		wlr_log(WLR_INFO, "nel-modos: animación de %d ms (pedidos %d)", (int)(ahora_ms() - M.t0), M.dur);
-	}
-	vuelos_fin(true);
-	/* copias que volvían a su ventana: ya están en su sitio, se va la copia y se ve la real */
-	bool vuelve = true;
-	while (vuelve) {
-		vuelve = false;
-		wl_array_for_each(m, &M.minis) {
-			if (m->volver) {
-				mini_quitar(m, true);
-				vuelve = true;
-				break;
-			}
-		}
 	}
 	if (!M.minis.size && M.raiz) {
 		wlr_scene_node_destroy(&M.raiz->node);
