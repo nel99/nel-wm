@@ -18,6 +18,7 @@
 #include "window-rules.h"
 #include "workspaces.h"
 #include "xwayland.h"
+#include "nel-modos.h"
 
 xcb_atom_t atoms[WINDOW_TYPE_LEN] = {0};
 
@@ -215,6 +216,7 @@ handle_commit(struct wl_listener *listener, void *data)
 
 	/* Nel WM: esquinas del contenido */
 	nel_view_update_corners(view);
+	nel_modos_retocar(view);	/* Atenuar: subsuperficies nuevas */
 
 	/* Must receive commit signal before accessing surface->current* */
 	struct wlr_surface_state *state = &view->surface->current;

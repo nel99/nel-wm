@@ -9,6 +9,7 @@
 #include "theme.h"
 #include "view.h"
 #include "nel-effects.h"
+#include "nel-modos.h"
 #include <cairo.h>
 
 #define FOR_EACH_STATE(ssd, tmp) FOR_EACH(tmp, \
@@ -392,6 +393,7 @@ ssd_shadow_update(struct ssd *ssd)
 	wlr_scene_node_set_enabled(&ssd->shadow.tree->node, show_shadows);
 	if (show_shadows) {
 		nel_shadow_geometry(ssd);
+		nel_modos_retocar(view);	/* Atenuar: el color de la sombra vuelve a ser el del tema */
 	}
 }
 

@@ -17,6 +17,7 @@
 #include "view-impl-common.h"
 #include "window-rules.h"
 #include "workspaces.h"
+#include "nel-modos.h"
 
 #define LAB_XDG_SHELL_VERSION (3)
 #define CONFIGURE_TIMEOUT_MS 100
@@ -131,6 +132,7 @@ handle_commit(struct wl_listener *listener, void *data)
 
 	/* Nel WM: esquinas del contenido (las superficies ya están actualizadas) */
 	nel_view_update_corners(view);
+	nel_modos_retocar(view);	/* Atenuar: subsuperficies nuevas */
 
 	if (xdg_surface->initial_commit) {
 		wlr_log(WLR_DEBUG, "scheduling configure");

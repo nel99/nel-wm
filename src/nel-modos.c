@@ -141,14 +141,17 @@ pieza_conocida(struct wlr_scene_node *node)
 	return false;
 }
 
+static void pieza_aplicar(struct pieza *p, float alfa);
+
+/* piezas de la ventana que aún no se conocían; las nuevas se atenúan ya a «alfa» */
 static void
-recoger_piezas(struct view *view, struct wlr_scene_node *node)
+recoger_piezas(struct view *view, struct wlr_scene_node *node, float alfa)
 {
 	if (node->type == WLR_SCENE_NODE_TREE) {
 		struct wlr_scene_tree *t = wlr_scene_tree_from_node(node);
 		struct wlr_scene_node *h;
 		wl_list_for_each(h, &t->children, link) {
-			recoger_piezas(view, h);
+			recoger_piezas(view, h, alfa);
 		}
 		return;
 	}
@@ -177,6 +180,9 @@ recoger_piezas(struct view *view, struct wlr_scene_node *node)
 	p->destroy.notify = pieza_destruida;
 	wl_signal_add(&node->events.destroy, &p->destroy);
 	wl_list_insert(&M.piezas, &p->link);
+	if (alfa < 1.0f) {
+		pieza_aplicar(p, alfa);
+	}
 }
 
 static void
@@ -862,10 +868,16 @@ colocar(void *data)
 		a->hacia = 1.0f;
 	}
 	if (es("atenuar")) {
-		for (int i = 1; i < n; i++) {
-			recoger_piezas(vs[i], &vs[i]->scene_tree->node);
-			a = alfa_de(vs[i], true);
+		/* todas las de esta área menos la activa: también maximizadas o a pantalla completa (no se mueven) */
+		wl_list_for_each(v, &server->views, link) {
+			if (v->workspace != ws || !v->mapped || v->minimized || v == activa
+					|| v == server->active_view || view_is_always_on_top(v)
+					|| view_contains_window_type(v, NET_WM_WINDOW_TYPE_DIALOG)) {
+				continue;
+			}
+			a = alfa_de(v, true);
 			if (a) {
+				recoger_piezas(v, &v->scene_tree->node, a->ahora);
 				a->desde = a->ahora;
 				a->hacia = ALFA_ATENUAR;
 			}
@@ -1128,6 +1140,50 @@ nel_modos_arrastrada(struct view *view)
 	if (M.server && !es("libre") && view == M.server->active_view) {
 		view->nel_modo.libre = true;
 	}
+}
+
+void
+nel_modos_retocar(struct view *view)
+{
+	if (!M.server || !M.alfas.size) {
+		return;
+	}
+	struct alfa_vista *a = alfa_de(view, false);
+	if (!a || !view->scene_tree) {
+		return;
+	}
+	recoger_piezas(view, &view->scene_tree->node, a->ahora);
+	/* las sombras las repinta ssd-shadow.c con su color de siempre: otra vez atenuadas */
+	struct pieza *p;
+	wl_list_for_each(p, &M.piezas, link) {
+		if (p->view == view && p->node->type == WLR_SCENE_NODE_SHADOW) {
+			pieza_aplicar(p, a->ahora);
+		}
+	}
+}
+
+void
+nel_modos_recarga(bool antes)
+{
+	if (!M.server) {
+		return;
+	}
+	if (antes) {
+		/* el tema puede cambiar colores: piezas como estaban (las atenuadas siguen en M.alfas) */
+		struct pieza *p, *tmp;
+		wl_list_for_each_safe(p, tmp, &M.piezas, link) {
+			pieza_aplicar(p, 1.0f);
+			wl_list_remove(&p->destroy.link);
+			wl_list_remove(&p->link);
+			free(p);
+		}
+		return;
+	}
+	struct alfa_vista *a;
+	wl_array_for_each(a, &M.alfas) {
+		recoger_piezas(a->view, &a->view->scene_tree->node, a->ahora);
+	}
+	nel_modos_cambio(M.server);
 }
 
 void

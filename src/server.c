@@ -75,6 +75,7 @@ static struct wl_event_source *sigchld_source;
 static void
 reload_config_and_theme(struct server *server)
 {
+	nel_modos_recarga(true);	/* Atenuar: piezas como estaban antes de rehacer la decoración */
 	scaled_scene_buffer_invalidate_sharing();
 	rcxml_finish();
 	rcxml_read(rc.config_file);
@@ -100,6 +101,7 @@ reload_config_and_theme(struct server *server)
 	/* Nel WM: parámetros de blur y reaplicar a todo */
 	nel_blur_reconfigure(server);
 	nel_barra_cambio(server);
+	nel_modos_recarga(false);
 }
 
 static int
