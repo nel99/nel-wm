@@ -64,6 +64,7 @@ struct vuelo {
 	struct wlr_scene_tree *arbol;
 	struct nel_copia *copia;
 	struct wlr_box desde, ahora, hacia;
+	float a0;			/* opacidad de Atenuar con la que se copió (la copia la sigue en el vuelo) */
 };
 
 struct pieza {			/* una pieza (buffer, rect o sombra) de una ventana real atenuada */
@@ -384,7 +385,9 @@ vuelo(struct view *view, struct wlr_box desde, struct wlr_box hacia)
 		wlr_scene_node_destroy(&arbol->node);
 		return;
 	}
-	*v = (struct vuelo){ .view = view, .arbol = arbol, .copia = c, .desde = desde, .ahora = desde, .hacia = hacia };
+	struct alfa_vista *av = alfa_de(view, false);
+	*v = (struct vuelo){ .view = view, .arbol = arbol, .copia = c, .desde = desde, .ahora = desde, .hacia = hacia,
+		.a0 = av && av->ahora > 0.01f ? av->ahora : 1.0f };
 	nel_copia_colocar(c, desde, 1.0f);
 	mostrar_real(view, false);
 }
@@ -402,6 +405,12 @@ mini_poner(struct view *view, struct wlr_box hacia, float alfa, int orden)
 			return;			/* sin imagen que copiar (aún no se ha dibujado) */
 		}
 		struct wlr_box desde = real;
+		/* atenuada (venía de Atenuar): la copia se hace con sus piezas como estaban y empieza igual de tenue */
+		struct alfa_vista *av = alfa_de(view, false);
+		float a_desde = av ? av->ahora : 1.0f;
+		if (av) {
+			soltar_alfa(view);
+		}
 		if (vu) {
 			desde = vu->ahora;	/* la copia sale de donde iba el vuelo */
 			vuelo_fin(vu, false);
@@ -417,8 +426,8 @@ mini_poner(struct view *view, struct wlr_box hacia, float alfa, int orden)
 			return;
 		}
 		*m = (struct mini){ .view = view, .copia = c, .base = real, .desde = desde, .ahora = desde,
-			.a_desde = 1.0f, .a_ahora = 1.0f };
-		nel_copia_colocar(c, desde, 1.0f);
+			.a_desde = a_desde, .a_ahora = a_desde };
+		nel_copia_colocar(c, desde, a_desde);
 		mostrar_real(view, false);
 	}
 	m->desde = m->ahora;
@@ -562,15 +571,16 @@ tick(void *data)
 		/* a 0 se apaga: la opacidad no llega al desenfoque de la copia (se veía un recuadro gris) */
 		wlr_scene_node_set_enabled(&nel_copia_arbol(m->copia)->node, m->a_ahora > 0.01f);
 	}
+	struct alfa_vista *a;
+	wl_array_for_each(a, &M.alfas) {
+		a->ahora = a->desde + (a->hacia - a->desde) * p;
+	}
 	struct vuelo *vu;
 	wl_array_for_each(vu, &M.vuelos) {
 		vu->ahora = (struct wlr_box){ mezcla(vu->desde.x, vu->hacia.x, p), mezcla(vu->desde.y, vu->hacia.y, p),
 			mezcla(vu->desde.width, vu->hacia.width, p), mezcla(vu->desde.height, vu->hacia.height, p) };
-		nel_copia_colocar(vu->copia, vu->ahora, 1.0f);
-	}
-	struct alfa_vista *a;
-	wl_array_for_each(a, &M.alfas) {
-		a->ahora = a->desde + (a->hacia - a->desde) * p;
+		struct alfa_vista *av = alfa_de(vu->view, false);
+		nel_copia_colocar(vu->copia, vu->ahora, (av ? av->ahora : 1.0f) / vu->a0);
 	}
 	pintar_alfas();
 	if (lineal < 1.0f) {
