@@ -9,7 +9,8 @@
  *   escenario    la activa en el centro; las demás reducidas en una columna a la izquierda
  *   mosaico      ventanas reales repartidas sin taparse: la activa en la parte grande, las demás al lado
  *   bordes       la activa en el centro; las demás pegadas a los bordes (asoman al pasar el puntero)
- *   profundidad  la activa delante; las demás detrás, más pequeñas y apagadas, por orden de uso
+ *   profundidad  la activa delante; las demás detrás, más pequeñas y apagadas, por orden de uso, asomando
+ *                por arriba al menos NEL_MODOS_ASOMA px cada una
  *
  * Las ventanas reducidas son copias (nel_copia, sin copiar píxeles) que no reciben el puntero: pulsarlas
  * activa su ventana. La real se oculta mientras tanto. La activa es siempre la ventana real (se mueve y,
@@ -544,6 +545,8 @@ tick(void *data)
 			mezcla(m->desde.width, m->hacia.width, p), mezcla(m->desde.height, m->hacia.height, p) };
 		m->a_ahora = m->a_desde + (m->a_hacia - m->a_desde) * p;
 		nel_copia_colocar(m->copia, m->ahora, m->a_ahora);
+		/* a 0 se apaga: la opacidad no llega al desenfoque de la copia (se veía un recuadro gris) */
+		wlr_scene_node_set_enabled(&nel_copia_arbol(m->copia)->node, m->a_ahora > 0.01f);
 	}
 	struct vuelo *vu;
 	wl_array_for_each(vu, &M.vuelos) {
@@ -928,12 +931,25 @@ colocar(void *data)
 			mini_poner(vs[i], c, 1.0f, i);
 		}
 	} else if (n && es("profundidad")) {
+		/*
+		 * La activa delante y las de detrás (hasta 4) en pila hacia arriba: cada una sube NEL_MODOS_ASOMA
+		 * px más que la anterior desde el borde de arriba de la activa (no desde su centro: así asoman igual
+		 * aunque sean más pequeñas), con el abanico a los lados. La activa baja lo justo para dejar ese hueco.
+		 */
 		static const int abanico[4] = { 0, 40, -40, 70 };
-		/* la misma vertical que las de detrás (centradas y 34 px más abajo): así asoman por arriba */
-		struct wlr_box zona = { z.x + (int)(z.width * 0.15f), z.y + 34 + (int)(z.height * 0.14f),
-			(int)(z.width * 0.7f), (int)(z.height * 0.72f) };
+		const int A = NEL_MODOS_ASOMA;
+		int detras = n - 1 < 4 ? n - 1 : 4;
+		int arriba = detras * A + 16;
+		arriba = arriba > 34 + (int)(z.height * 0.14f) ? arriba : 34 + (int)(z.height * 0.14f);
+		int alto = (int)(z.height * 0.72f);
+		alto = alto < z.height - arriba ? alto : z.height - arriba;
+		struct wlr_box zona = { z.x + (int)(z.width * 0.15f), z.y + arriba, (int)(z.width * 0.7f), alto };
 		real_centrar(vs[0], zona);
-		for (int i = 1; i < n && i <= 4; i++) {
+		struct wlr_box pant = out ? output_usable_area_in_layout_coords(out) : z;
+		struct wlr_box cajas[5];
+		cajas[0] = nel_anim_caja_visible(vs[0], vs[0]->pending);
+		struct wlr_box act = cajas[0];
+		for (int i = 1; i <= detras; i++) {
 			struct wlr_box r = nel_anim_caja_visible(vs[i], vs[i]->current);
 			float s = 1.0f;
 			if (r.width > 0 && r.height > 0) {
@@ -943,8 +959,12 @@ colocar(void *data)
 			}
 			s *= 1.0f - 0.08f * i;
 			struct wlr_box c = caja_escala(vs[i], 0, 0, s);
-			c.x = z.x + (z.width - c.width) / 2 + abanico[i % 4];
-			c.y = z.y + (z.height - c.height) / 2 + 34 - i * 40;
+			c.x = act.x + (act.width - c.width) / 2 + abanico[i % 4];
+			c.y = act.y - i * A;
+			c.x = c.x < z.x ? z.x : c.x + c.width > z.x + z.width ? z.x + z.width - c.width : c.x;
+			c.y = c.y < z.y ? z.y : c.y;
+			c = asegurar_asoma(c, ARRIBA, cajas, i, pant);
+			cajas[i] = c;
 			float alfa = 1.0f - 0.14f * i;
 			mini_poner(vs[i], c, alfa < 0.35f ? 0.35f : alfa, i);
 		}
