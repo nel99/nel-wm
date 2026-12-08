@@ -50,6 +50,8 @@ void nel_anim_init(struct server *server);
 void nel_anim_terminar_todas(void);
 void nel_anim_view_map(struct view *view);
 void nel_anim_view_unmap(struct view *view);
+/* view_close(): copy the window now (apps drop their content before the unmap arrives) */
+void nel_anim_view_cerrar_pedido(struct view *view);
 void nel_anim_view_maximize(struct view *view, struct wlr_box antes);
 void nel_anim_view_destroy(struct view *view);
 /* Caja visible de una ventana (contenido + decoración), en coordenadas de la escena */

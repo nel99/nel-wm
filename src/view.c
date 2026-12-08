@@ -543,6 +543,7 @@ void
 view_close(struct view *view)
 {
 	assert(view);
+	nel_anim_view_cerrar_pedido(view);	/* Nel WM: closing animation with the window's content */
 	if (view->impl->close) {
 		view->impl->close(view);
 	}

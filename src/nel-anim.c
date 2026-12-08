@@ -59,6 +59,7 @@ struct elemento {
 	int radio;
 	struct clipped_region recorte;
 	enum corner_location esquinas;	/* copias recortadas: esquinas a redondear en la miniatura */
+	bool blur;			/* el original tenía desenfoque de fondo */
 };
 
 struct anim {
@@ -86,12 +87,23 @@ struct anim {
 
 	/* captura diferida (abrir ventana o panel): se cancela si la animación termina antes */
 	struct wl_event_source *idle;
+	bool reutilizable;		/* nel_copia_*: copias de los modos, la vista, la barra, el fundido */
 };
 
 static struct server *g_server;
 static struct wl_list anims;		/* struct anim.link */
 static struct wl_event_source *temporizador;
 static int lento = 1;
+
+/*
+ * Copias hechas al PEDIR cerrar (botón, Alt+F4, barra de tareas): las apps se van con un commit sin imagen y
+ * cuando llega el unmap ya no hay contenido que copiar (la animación de cerrar enseñaba solo la barra de título).
+ * Se guardan apagadas y se usan si el unmap llega en menos de PRECIERRE_MS; si no (la app preguntó «¿guardar?»),
+ * se tiran.
+ */
+#define PRECIERRE_MS 2000
+static struct wl_list precierres;	/* struct anim.link, fuera de «anims» */
+static struct wl_event_source *temporizador_pre;
 
 /* Copias «recortadas» (vista de áreas y de ventanas): cada buffer se recorta a la caja visible de la ventana
  * (fuera el margen de sombra de las apps con decoración propia y los menús o emergentes abiertos), sin la
@@ -237,6 +249,7 @@ capturar_nodo(struct anim *a, struct wlr_scene_node *node, int x, int y, bool ra
 		b->point_accepts_input = nunca_acepta_input;
 		e.node = &b->node;
 		e.opacidad = src->opacity;
+		e.blur = src->backdrop_blur;
 		e.radio = src->corner_radius;
 		break;
 	}
@@ -254,6 +267,7 @@ capturar_nodo(struct anim *a, struct wlr_scene_node *node, int x, int y, bool ra
 		wlr_scene_rect_set_backdrop_blur_optimized(r, src->backdrop_blur_optimized);
 		r->accepts_input = false;
 		e.node = &r->node;
+		e.blur = src->backdrop_blur;
 		memcpy(e.color, src->color, sizeof(e.color));
 		e.radio = src->corner_radius;
 		e.recorte = src->clipped_region;
@@ -296,6 +310,13 @@ aplicar(struct anim *a, float p)
 		wlr_scene_node_set_position(&a->area_entra->node, x + a->dx, 0);
 		return;
 	}
+	if ((a->tipo == CERRAR || a->tipo == MINIMIZAR) && a->copia) {
+		/*
+		 * La copia de la que se va, encima de todas las ventanas de su área: al cerrarse, labwc da el foco a
+		 * la de debajo y la SUBE, y la tapaba (si era más grande, la animación de cerrar no se veía nada)
+		 */
+		wlr_scene_node_raise_to_top(&a->copia->node);
+	}
 	struct wlr_box c = {
 		.x = mezcla(a->desde.x, a->hacia.x, p),
 		.y = mezcla(a->desde.y, a->hacia.y, p),
@@ -303,6 +324,12 @@ aplicar(struct anim *a, float p)
 		.height = mezcla(a->desde.height, a->hacia.height, p),
 	};
 	float alfa = a->a_desde + (a->a_hacia - a->a_desde) * p;
+	/*
+	 * Ventana desvaneciéndose (abrir, cerrar, minimizar, restaurar), sin desenfoque: el blur «light» enseña el
+	 * FONDO de pantalla desenfocado, no las ventanas de debajo, y se veía un cristal beis tapándolas. Las copias
+	 * de los modos/vista se quedan como la real (cristal; los vuelos aterrizan sin salto).
+	 */
+	bool blur = a->reutilizable || alfa >= 0.999f;
 	float sx = a->base.width > 0 ? (float)c.width / a->base.width : 1.0f;
 	float sy = a->base.height > 0 ? (float)c.height / a->base.height : 1.0f;
 	float sm = sx < sy ? sx : sy;
@@ -323,6 +350,9 @@ aplicar(struct anim *a, float p)
 			struct wlr_scene_buffer *b = wlr_scene_buffer_from_node(e->node);
 			wlr_scene_buffer_set_dest_size(b, w, h);
 			wlr_scene_buffer_set_opacity(b, e->opacidad * alfa);
+			if (b->backdrop_blur != (e->blur && blur)) {
+				wlr_scene_buffer_set_backdrop_blur(b, e->blur && blur);
+			}
 			if (e->esquinas) {
 				int r = (int)(e->radio * sm);
 				wlr_scene_buffer_set_corner_radius(b, r > RADIO_MINI ? r : RADIO_MINI,
@@ -340,6 +370,9 @@ aplicar(struct anim *a, float p)
 				col[i] = e->color[i] * alfa;	/* premultiplicado */
 			}
 			wlr_scene_rect_set_color(r, col);
+			if (r->backdrop_blur != (e->blur && blur)) {
+				wlr_scene_rect_set_backdrop_blur(r, e->blur && blur);
+			}
 			break;
 		}
 		case WLR_SCENE_NODE_SHADOW: {
@@ -399,7 +432,7 @@ terminar(struct anim *a)
 			wlr_scene_node_set_enabled(a->oculto, true);
 		}
 	}
-	if (getenv("NEL_WM_STATS")) {
+	if (getenv("NEL_WM_STATS") && a->t0) {	/* t0 = 0: no llegó a animarse */
 		wlr_log(WLR_INFO, "nel-anim: %s, %d ms, %d fotogramas", NOMBRES[a->tipo],
 			(int)(ahora_ms() - a->t0), a->fotogramas);
 	}
@@ -675,6 +708,84 @@ nel_anim_view_map(struct view *view)
 	a->idle = wl_event_loop_add_idle(g_server->wl_event_loop, idle_abrir, a);
 }
 
+static void
+precierre_tirar(struct anim *a)
+{
+	wl_list_remove(&a->link);
+	if (a->copia) {
+		wlr_scene_node_destroy(&a->copia->node);
+	}
+	wl_array_release(&a->elementos);
+	free(a);
+}
+
+/* el precierre de «view» (NULL si no hay); tira los caducados */
+static struct anim *
+precierre_de(struct view *view)
+{
+	struct anim *a, *tmp, *r = NULL;
+	int64_t t = ahora_ms();
+	wl_list_for_each_safe(a, tmp, &precierres, link) {
+		if (t - a->t0 > PRECIERRE_MS) {
+			precierre_tirar(a);
+		} else if (view && a->view == view) {
+			r = a;
+		}
+	}
+	return r;
+}
+
+static int
+precierres_limpiar(void *data)
+{
+	(void)data;
+	precierre_de(NULL);
+	if (!wl_list_empty(&precierres)) {
+		wl_event_source_timer_update(temporizador_pre, PRECIERRE_MS);
+	}
+	return 0;
+}
+
+/* ¿la copia tiene el contenido de la ventana? (un buffer de al menos media ventana) */
+static bool
+tiene_contenido(struct anim *a, struct wlr_box caja)
+{
+	struct elemento *e;
+	wl_array_for_each(e, &a->elementos) {
+		if (e->node->type == WLR_SCENE_NODE_BUFFER && (int64_t)e->w * e->h * 2 >= (int64_t)caja.width * caja.height) {
+			return true;
+		}
+	}
+	return false;
+}
+
+void
+nel_anim_view_cerrar_pedido(struct view *view)
+{
+	if (rc.nel_anim <= 0 || !g_server || !view->scene_tree || !view->mapped || view->minimized) {
+		return;
+	}
+	struct anim *a = precierre_de(view);
+	if (a) {
+		precierre_tirar(a);
+	}
+	a = znew(*a);
+	a->tipo = CERRAR;
+	a->view = view;
+	wl_array_init(&a->elementos);
+	wl_list_init(&a->oculto_destroy.link);
+	wl_list_insert(&precierres, &a->link);
+	crear_copia(a, &view->scene_tree->node);
+	wlr_scene_node_set_enabled(&a->copia->node, false);
+	a->base = nel_anim_caja_visible(view, view->current);
+	a->t0 = ahora_ms();		/* hora de la copia (aquí no hay animación) */
+	if (!tiene_contenido(a, a->base)) {
+		precierre_tirar(a);
+		return;
+	}
+	wl_event_source_timer_update(temporizador_pre, PRECIERRE_MS + 50);
+}
+
 void
 nel_anim_view_unmap(struct view *view)
 {
@@ -683,16 +794,30 @@ nel_anim_view_unmap(struct view *view)
 	}
 	cortar_view(view);
 	bool minimizar = nel_anim_pista == NEL_PISTA_MINIMIZAR;
-	struct anim *a = nueva(minimizar ? MINIMIZAR : CERRAR);
+	struct anim *pre = minimizar ? NULL : precierre_de(view);
+	struct wlr_box caja = nel_anim_caja_visible(view, view->current);
+	struct anim *a;
+	if (pre) {
+		/* la copia de cuando se pidió cerrar: con su contenido */
+		a = pre;
+		wl_list_remove(&a->link);
+		wl_list_insert(&anims, &a->link);
+		a->t0 = 0;
+		wlr_scene_node_set_enabled(&a->copia->node, true);
+		wlr_scene_node_place_above(&a->copia->node, &view->scene_tree->node);
+		caja = a->base;
+	} else {
+		a = nueva(minimizar ? MINIMIZAR : CERRAR);
+		crear_copia(a, &view->scene_tree->node);
+	}
 	/* ligada a la ventana: si vuelve a abrirse/restaurarse, esta copia se corta en seco */
 	a->view = view;
 	a->dur_ms = duracion(minimizar ? 280 : 200);	/* minimize travels to the dock */
-	crear_copia(a, &view->scene_tree->node);
-	if (a->elementos.size == 0) {
+	if (a->elementos.size == 0 || (!minimizar && !tiene_contenido(a, caja))) {
+		/* sin el contenido (la app ya lo soltó) solo quedaba la barra de título desvaneciéndose: mejor nada */
 		terminar(a);
 		return;
 	}
-	struct wlr_box caja = nel_anim_caja_visible(view, view->current);
 	a->base = caja;
 	a->desde = caja;
 	a->a_desde = 1.0f;
@@ -731,6 +856,10 @@ nel_anim_view_maximize(struct view *view, struct wlr_box antes)
 void
 nel_anim_view_destroy(struct view *view)
 {
+	struct anim *pre = precierre_de(view);
+	if (pre) {
+		precierre_tirar(pre);
+	}
 	struct anim *a;
 	wl_list_for_each(a, &anims, link) {
 		if (a->view == view) {
@@ -917,6 +1046,8 @@ nel_anim_init(struct server *server)
 	g_server = server;
 	wl_list_init(&anims);
 	temporizador = wl_event_loop_add_timer(server->wl_event_loop, tick, NULL);
+	wl_list_init(&precierres);
+	temporizador_pre = wl_event_loop_add_timer(server->wl_event_loop, precierres_limpiar, NULL);
 	const char *l = getenv("NEL_WM_ANIM_LENTO");
 	if (l && atoi(l) > 1) {
 		lento = atoi(l);
@@ -939,6 +1070,7 @@ struct nel_copia *
 nel_copia_crear(struct wlr_scene_tree *padre, struct wlr_scene_node *real, struct wlr_box base)
 {
 	struct anim *a = znew(*a);
+	a->reutilizable = true;
 	wl_array_init(&a->elementos);
 	wl_list_init(&a->link);
 	wl_list_init(&a->oculto_destroy.link);
