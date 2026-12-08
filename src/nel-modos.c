@@ -4,7 +4,8 @@
  *
  * Un modo global para todos los escritorios (orden «modo X» de nel-areas.c; lo elige la isla):
  *   libre        como siempre, nada se mueve solo
- *   atenuar      la activa nítida; las demás translúcidas (opacidad de sus piezas, sin desenfoque)
+ *   atenuar      la activa nítida y centrada; las demás translúcidas (opacidad de sus piezas, sin desenfoque)
+ *                y repartidas alrededor, asomando al menos NEL_MODOS_ASOMA px
  *   escenario    la activa en el centro; las demás reducidas en una columna a la izquierda
  *   mosaico      ventanas reales repartidas sin taparse: la activa en la parte grande, las demás al lado
  *   bordes       la activa en el centro; las demás pegadas a los bordes (asoman al pasar el puntero)
@@ -22,6 +23,7 @@
 #include <string.h>
 #include <time.h>
 #include <linux/input-event-codes.h>
+#include <pixman.h>
 #include <scenefx/types/wlr_scene.h>
 #include <wlr/util/log.h>
 #include "common/mem.h"
@@ -36,6 +38,12 @@
 #define DUR_MS 320	/* revision-errores: 480 → 320 (200–350 ms everywhere) */
 #define ALFA_ATENUAR 0.45f
 #define MARGEN 16
+/*
+ * Lo mínimo que asoma (visible y pulsable) de cada ventana que queda detrás de la activa en Atenuar y en
+ * Profundidad: un cuadrado de NEL_MODOS_ASOMA × NEL_MODOS_ASOMA px que no tape ninguna ventana de encima ni
+ * quede fuera del área útil. Si la distribución da menos, asegurar_asoma() la corrige.
+ */
+#define NEL_MODOS_ASOMA 48
 
 struct mini {
 	struct view *view;
@@ -415,6 +423,99 @@ caja_escala(struct view *view, int x, int y, float s)
 	return (struct wlr_box){ x, y, (int)(r.width * s), (int)(r.height * s) };
 }
 
+/* ---------------------------------------------------------------- lo que asoma de las de detrás */
+enum lado { ARRIBA, IZQUIERDA, DERECHA, ABAJO };
+
+/* ¿cabe en la región un cuadrado de NEL_MODOS_ASOMA? (se prueban las esquinas de cada rectángulo) */
+static bool
+cabe_cuadro(pixman_region32_t *r, int *qx, int *qy)
+{
+	const int A = NEL_MODOS_ASOMA;
+	int nr = 0;
+	pixman_box32_t *b = pixman_region32_rectangles(r, &nr);
+	for (int i = 0; i < nr; i++) {
+		int xs[2] = { b[i].x1, b[i].x2 - A }, ys[2] = { b[i].y1, b[i].y2 - A };
+		for (int k = 0; k < 4; k++) {
+			pixman_box32_t q = { xs[k & 1], ys[k >> 1], xs[k & 1] + A, ys[k >> 1] + A };
+			if (pixman_region32_contains_rectangle(r, &q) == PIXMAN_REGION_IN) {
+				if (qx) {
+					*qx = q.x1;
+					*qy = q.y1;
+				}
+				return true;
+			}
+		}
+	}
+	return false;
+}
+
+/* lo que se ve de «c» en «pant» con «encima» (n cajas) tapándola */
+static void
+region_visible(pixman_region32_t *r, struct wlr_box c, const struct wlr_box *encima, int n, struct wlr_box pant)
+{
+	pixman_region32_init_rect(r, c.x, c.y, c.width, c.height);
+	pixman_region32_intersect_rect(r, r, pant.x, pant.y, pant.width, pant.height);
+	for (int i = 0; i < n; i++) {
+		pixman_region32_t e;
+		pixman_region32_init_rect(&e, encima[i].x, encima[i].y, encima[i].width, encima[i].height);
+		pixman_region32_subtract(r, r, &e);
+		pixman_region32_fini(&e);
+	}
+}
+
+static bool
+asoma(struct wlr_box c, const struct wlr_box *encima, int n, struct wlr_box pant)
+{
+	pixman_region32_t r;
+	region_visible(&r, c, encima, n, pant);
+	bool si = cabe_cuadro(&r, NULL, NULL);
+	pixman_region32_fini(&r);
+	return si;
+}
+
+/*
+ * Devuelve «c» movida lo justo para que asome al menos NEL_MODOS_ASOMA: primero hacia fuera por su lado (y
+ * luego por los otros), de 8 en 8 px; si no hay manera, se coloca sobre cualquier hueco libre de la pantalla.
+ * Solo falla si no queda en toda el área útil un cuadrado sin tapar (muchísimas ventanas).
+ */
+static struct wlr_box
+asegurar_asoma(struct wlr_box c, enum lado lado, const struct wlr_box *encima, int n, struct wlr_box pant)
+{
+	if (asoma(c, encima, n, pant)) {
+		return c;
+	}
+	static const int dx[4] = { 0, -1, 1, 0 }, dy[4] = { -1, 0, 0, 1 };
+	int lejos = pant.width > pant.height ? pant.width : pant.height;
+	for (int k = 0; k < 4; k++) {
+		int l = (lado + k) % 4;
+		for (int paso = 8; paso <= lejos; paso += 8) {
+			struct wlr_box p = c;
+			p.x += dx[l] * paso;
+			p.y += dy[l] * paso;
+			if (p.x + p.width <= pant.x || p.x >= pant.x + pant.width
+					|| p.y + p.height <= pant.y || p.y >= pant.y + pant.height) {
+				break;
+			}
+			if (asoma(p, encima, n, pant)) {
+				return p;
+			}
+		}
+	}
+	pixman_region32_t libre;
+	region_visible(&libre, pant, encima, n, pant);
+	int qx, qy;
+	if (cabe_cuadro(&libre, &qx, &qy)) {
+		/* el cuadrado libre dentro de la ventana, lo más cerca posible de donde iba */
+		int x0 = qx + NEL_MODOS_ASOMA - c.width, y0 = qy + NEL_MODOS_ASOMA - c.height;
+		c.x = c.x < x0 ? x0 : c.x > qx ? qx : c.x;
+		c.y = c.y < y0 ? y0 : c.y > qy ? qy : c.y;
+	} else {
+		wlr_log(WLR_INFO, "nel-modos: no queda sitio para que asome otra ventana");
+	}
+	pixman_region32_fini(&libre);
+	return c;
+}
+
 static void
 ordenar_minis(void)
 {
@@ -579,6 +680,105 @@ devolver_geometria(struct view *view)
 	view->nel_modo.libre = false;
 }
 
+/* tamaño visible de la real dentro de «z» (nunca más que la zona ni menos que el mínimo de la app) */
+static struct wlr_box
+caja_real_en(struct view *view, struct wlr_box z)
+{
+	struct wlr_box r = nel_anim_caja_visible(view, view->pending);
+	struct border b = ssd_thickness(view);
+	struct view_size_hints h = view_get_size_hints(view);
+	r.width = r.width > z.width ? z.width : r.width;
+	r.height = r.height > z.height ? z.height : r.height;
+	int mw = h.min_width + b.left + b.right, mh = h.min_height + b.top + b.bottom;
+	r.width = r.width < mw ? mw : r.width;
+	r.height = r.height < mh ? mh : r.height;
+	return r;
+}
+
+/*
+ * Atenuar: la activa centrada, con hueco alrededor para las demás, que se reparten por orden de uso
+ * arriba, a la izquierda, a la derecha y abajo (la 5.ª otra vez arriba, 48 px más fuera…), sin cambiar
+ * de tamaño salvo que no quepan, y cada una asomando al menos NEL_MODOS_ASOMA.
+ */
+static void
+colocar_atenuar(struct view **vs, int n, struct wlr_box z, struct wlr_box pant)
+{
+	const int A = NEL_MODOS_ASOMA;
+	int otros = n - 1, cuantas[4];
+	for (int l = 0; l < 4; l++) {
+		cuantas[l] = otros / 4 + (l < otros % 4);
+	}
+	struct wlr_box zona = { z.x + cuantas[IZQUIERDA] * A, z.y + cuantas[ARRIBA] * A,
+		z.width - (cuantas[IZQUIERDA] + cuantas[DERECHA]) * A,
+		z.height - (cuantas[ARRIBA] + cuantas[ABAJO]) * A };
+	real_centrar(vs[0], zona);
+	struct wlr_box cajas[64];
+	cajas[0] = nel_anim_caja_visible(vs[0], vs[0]->pending);
+	struct wlr_box act = cajas[0];
+	int cx = act.x + act.width / 2, cy = act.y + act.height / 2;
+	for (int i = 1; i < n; i++) {
+		struct view *v = vs[i];
+		v->nel_modo.libre = false;	/* las de detrás siempre se colocan (si no, podrían quedar tapadas) */
+		enum lado l = (i - 1) % 4;
+		int d = (i - 1) / 4 + 1;
+		struct wlr_box c = caja_real_en(v, z);
+		switch (l) {
+		case ARRIBA:
+			c.x = cx - c.width / 2;
+			c.y = act.y - d * A;
+			break;
+		case IZQUIERDA:
+			c.x = act.x - d * A;
+			c.y = cy - c.height / 2;
+			break;
+		case DERECHA:
+			c.x = act.x + act.width + d * A - c.width;
+			c.y = cy - c.height / 2;
+			break;
+		case ABAJO:
+			c.x = cx - c.width / 2;
+			c.y = act.y + act.height + d * A - c.height;
+			break;
+		}
+		c.x = c.x < z.x ? z.x : c.x + c.width > z.x + z.width ? z.x + z.width - c.width : c.x;
+		c.y = c.y < z.y ? z.y : c.y + c.height > z.y + z.height ? z.y + z.height - c.height : c.y;
+		c = asegurar_asoma(c, l, cajas, i, pant);
+		real_a(v, c, true);
+		cajas[i] = nel_anim_caja_visible(v, v->pending);
+	}
+}
+
+/* NEL_WM_STATS: cajas finales de delante a detrás (el banco comprueba con ellas lo que asoma) */
+static void
+registrar_cajas(struct view **vs, int n)
+{
+	char txt[4096];
+	int k = snprintf(txt, sizeof(txt), "nel-modos-cajas: %s", nel_areas_modo());
+	struct wlr_box a = nel_anim_caja_visible(vs[0], vs[0]->pending);
+	k += snprintf(txt + k, sizeof(txt) - k, " %s=%d,%d,%dx%d", view_get_string_prop(vs[0], "app_id"),
+		a.x, a.y, a.width, a.height);
+	for (int o = 1; o < 10 && k < (int)sizeof(txt) - 128; o++) {
+		for (int i = 1; i < n; i++) {
+			struct mini *m = mini_de(vs[i]);
+			struct wlr_box c;
+			if (es("profundidad")) {
+				if (!m || m->orden != o || m->a_hacia <= 0.0f) {
+					continue;
+				}
+				c = m->hacia;
+			} else {
+				if (i != o) {
+					continue;
+				}
+				c = nel_anim_caja_visible(vs[i], vs[i]->pending);
+			}
+			k += snprintf(txt + k, sizeof(txt) - k, " %s=%d,%d,%dx%d",
+				view_get_string_prop(vs[i], "app_id"), c.x, c.y, c.width, c.height);
+		}
+	}
+	wlr_log(WLR_INFO, "%s", txt);
+}
+
 /* ---------------------------------------------------------------- colocar según el modo */
 static void
 colocar(void *data)
@@ -669,7 +869,9 @@ colocar(void *data)
 		}
 	}
 
-	if (n && es("mosaico")) {
+	if (n && es("atenuar")) {
+		colocar_atenuar(vs, n, z, out ? output_usable_area_in_layout_coords(out) : z);
+	} else if (n && es("mosaico")) {
 		/* reales repartidas sin taparse: la activa en la parte grande, las demás en una columna */
 		if (n == 1) {
 			real_centrar(vs[0], z);
@@ -787,6 +989,9 @@ colocar(void *data)
 		}
 	}
 	ordenar_minis();
+	if (getenv("NEL_WM_STATS") && n && (es("atenuar") || es("profundidad"))) {
+		registrar_cajas(vs, n);
+	}
 	animar();
 }
 
@@ -900,7 +1105,7 @@ void
 nel_modos_arrastrada(struct view *view)
 {
 	/* el usuario ha movido la activa en un modo que coloca ventanas: se queda donde la deja */
-	if (M.server && !es("libre") && !es("atenuar") && view == M.server->active_view) {
+	if (M.server && !es("libre") && view == M.server->active_view) {
 		view->nel_modo.libre = true;
 	}
 }
