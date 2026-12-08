@@ -765,6 +765,9 @@ nel_anim_view_cerrar_pedido(struct view *view)
 	if (rc.nel_anim <= 0 || !g_server || !view->scene_tree || !view->mapped || view->minimized) {
 		return;
 	}
+	if (!view->scene_tree->node.enabled) {
+		return;		/* oculta (en los modos se ve su copia en otro sitio): saldría un fantasma donde está la real */
+	}
 	struct anim *a = precierre_de(view);
 	if (a) {
 		precierre_tirar(a);
