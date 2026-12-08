@@ -40,11 +40,11 @@
 #define ALFA_ATENUAR 0.45f
 #define MARGEN 16
 /*
- * Lo mínimo que asoma (visible y pulsable) de cada ventana que queda detrás de la activa en Atenuar y en
- * Profundidad: un cuadrado de NEL_MODOS_ASOMA × NEL_MODOS_ASOMA px que no tape ninguna ventana de encima ni
+ * Lo mínimo que asoma (visible y pulsable) de cada ventana no activa en todos los modos que las solapan
+ * (Atenuar, Profundidad, Escenario y Bordes; Mosaico no las tapa nunca): un cuadrado de NEL_MODOS_ASOMA × NEL_MODOS_ASOMA px que no tape ninguna ventana de encima ni
  * quede fuera del área útil. Si la distribución da menos, asegurar_asoma() la corrige.
  */
-#define NEL_MODOS_ASOMA 48
+#define NEL_MODOS_ASOMA 50
 
 struct mini {
 	struct view *view;
@@ -784,11 +784,11 @@ registrar_cajas(struct view **vs, int n)
 	struct wlr_box a = nel_anim_caja_visible(vs[0], vs[0]->pending);
 	k += snprintf(txt + k, sizeof(txt) - k, " %s=%d,%d,%dx%d", view_get_string_prop(vs[0], "app_id"),
 		a.x, a.y, a.width, a.height);
-	for (int o = 1; o < 10 && k < (int)sizeof(txt) - 128; o++) {
+	for (int o = 1; o < 64 && k < (int)sizeof(txt) - 128; o++) {
 		for (int i = 1; i < n; i++) {
 			struct mini *m = mini_de(vs[i]);
 			struct wlr_box c;
-			if (es("profundidad")) {
+			if (!es("atenuar")) {
 				if (!m || m->orden != o || m->a_hacia <= 0.0f) {
 					continue;
 				}
@@ -933,6 +933,9 @@ colocar(void *data)
 			col = col < ancho_max ? col : ancho_max;
 		}
 		real_centrar(vs[0], (struct wlr_box){ z.x + col + 24, z.y, z.width - col - 24, z.height });
+		struct wlr_box pant = out ? output_usable_area_in_layout_coords(out) : z;
+		struct wlr_box cajas[64];
+		cajas[0] = nel_anim_caja_visible(vs[0], vs[0]->pending);
 		int hh = otros ? (z.height - (otros - 1) * hueco) / otros : 0;
 		hh = hh > alto_max ? alto_max : hh;
 		for (int i = 1; i < n; i++) {
@@ -943,11 +946,14 @@ colocar(void *data)
 			struct wlr_box c = caja_escala(vs[i], z.x, 0, s);
 			c.y = z.y + (i - 1) * (hh + hueco) + (hh - c.height) / 2;
 			c.x = z.x + (col - c.width) / 2;
+			cajas[i] = c = asegurar_asoma(c, ABAJO, cajas, i, pant);
 			mini_poner(vs[i], c, 0.96f, i);
 		}
 	} else if (n && es("bordes")) {
 		real_centrar(vs[0], (struct wlr_box){ z.x + (int)(z.width * 0.14f), z.y, (int)(z.width * 0.72f), z.height });
 		static const float alto[3] = { 0.06f, 0.5f, 0.28f };
+		struct wlr_box cajas[64];
+		cajas[0] = nel_anim_caja_visible(vs[0], vs[0]->pending);
 		for (int i = 1; i < n; i++) {
 			struct wlr_box r = nel_anim_caja_visible(vs[i], vs[i]->current);
 			float s = r.height > 0 ? (z.height * 0.42f) / r.height : 0.4f;
@@ -958,6 +964,11 @@ colocar(void *data)
 			struct wlr_box pant = out ? output_usable_area_in_layout_coords(out) : z;
 			c.x = izq ? pant.x - c.width + tira + asoma : pant.x + pant.width - tira - asoma;
 			c.y = z.y + (int)(alto[(i - 1) % 3] * (z.height - c.height));
+			/* la que asoma al pasar el puntero no se corrige (se ve entera); las demás, al menos la tira */
+			if (vs[i] != M.asomada) {
+				c = asegurar_asoma(c, ABAJO, cajas, i, pant);
+			}
+			cajas[i] = c;
 			mini_poner(vs[i], c, 1.0f, i);
 		}
 	} else if (n && es("profundidad")) {
@@ -1039,7 +1050,7 @@ colocar(void *data)
 		}
 	}
 	ordenar_minis();
-	if (getenv("NEL_WM_STATS") && n && (es("atenuar") || es("profundidad"))) {
+	if (getenv("NEL_WM_STATS") && n && !es("libre") && !es("mosaico")) {
 		registrar_cajas(vs, n);
 	}
 	animar();
