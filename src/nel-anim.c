@@ -30,6 +30,7 @@
 #include <wlr/types/wlr_layer_shell_v1.h>
 #include <wlr/util/log.h>
 #include "common/mem.h"
+#include "common/scaled-scene-buffer.h"
 #include "config/rcxml.h"
 #include "labwc.h"
 #include "nel-bloqueo.h"
@@ -143,6 +144,22 @@ copia_sin_entrada(struct wlr_scene_buffer *buffer, double *sx, double *sy)
 	return false;
 }
 
+/* la escala más alta de las pantallas (las piezas de la barra se dibujan para ella) */
+static double
+escala_mayor(void)
+{
+	double s = 1.0;
+	struct output *o;
+	if (g_server) {
+		wl_list_for_each(o, &g_server->outputs, link) {
+			if (o->wlr_output && o->wlr_output->scale > s) {
+				s = o->wlr_output->scale;
+			}
+		}
+	}
+	return s;
+}
+
 static void
 capturar_nodo(struct anim *a, struct wlr_scene_node *node, int x, int y, bool raiz)
 {
@@ -164,6 +181,11 @@ capturar_nodo(struct anim *a, struct wlr_scene_node *node, int x, int y, bool ra
 	}
 	case WLR_SCENE_NODE_BUFFER: {
 		struct wlr_scene_buffer *src = wlr_scene_buffer_from_node(node);
+		if (!src->buffer) {
+			/* piezas de la barra que nunca se han visto (tapadas): se dibujan ahora o la copia sale sin
+			 * esquinas ni botones (esquinas cuadradas en Atenuar/Profundidad) */
+			scaled_scene_buffer_ensure(src, escala_mayor());
+		}
 		if (!src->buffer) {
 			return;
 		}
@@ -291,8 +313,10 @@ aplicar(struct anim *a, float p)
 		int y = c.y + (int)((float)(e->y - a->base.y) * sy);
 		int w = (int)((float)e->w * sx + 0.5f);
 		int h = (int)((float)e->h * sy + 0.5f);
-		w = w < 1 ? 1 : w;
-		h = h < 1 ? 1 : h;
+		/* lo que mide 0 (bordes vacíos de la decoración) se queda en 0: si no, salía un marco de 1 px
+		 * cuadrado alrededor de las esquinas redondas */
+		w = e->w == 0 ? 0 : w < 1 ? 1 : w;
+		h = e->h == 0 ? 0 : h < 1 ? 1 : h;
 		wlr_scene_node_set_position(e->node, x, y);
 		switch (e->node->type) {
 		case WLR_SCENE_NODE_BUFFER: {

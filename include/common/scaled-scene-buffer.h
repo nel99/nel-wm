@@ -136,6 +136,14 @@ void scaled_scene_buffer_request_update(struct scaled_scene_buffer *self,
  */
 void scaled_scene_buffer_invalidate_sharing(void);
 
+/*
+ * Nel WM: if «buffer» is a scaled_scene_buffer that has never been drawn (it only gets its image when it first
+ * becomes visible on an output, so a titlebar corner always covered by another window has none), draw it now at
+ * «scale». Copies of windows (nel-anim) need every piece.
+ */
+struct wlr_scene_buffer;
+void scaled_scene_buffer_ensure(struct wlr_scene_buffer *buffer, double scale);
+
 /* Private */
 struct scaled_scene_buffer_cache_entry {
 	struct wl_list link;   /* struct scaled_scene_buffer.cache */

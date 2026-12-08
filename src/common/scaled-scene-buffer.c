@@ -223,6 +223,19 @@ scaled_scene_buffer_create(struct wlr_scene_tree *parent,
 }
 
 void
+scaled_scene_buffer_ensure(struct wlr_scene_buffer *buffer, double scale)
+{
+	struct node_descriptor *desc = buffer->node.data;
+	if (!desc || desc->type != LAB_NODE_DESC_SCALED_SCENE_BUFFER || scale <= 0) {
+		return;
+	}
+	struct scaled_scene_buffer *self = desc->data;
+	if (self && self->active_scale <= 0 && self->width > 0 && self->height > 0) {
+		_update_buffer(self, scale);
+	}
+}
+
+void
 scaled_scene_buffer_request_update(struct scaled_scene_buffer *self,
 		int width, int height)
 {

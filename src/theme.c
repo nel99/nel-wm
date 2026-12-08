@@ -1180,6 +1180,23 @@ out:
 	return buffer;
 }
 
+/* Nel WM: see create_corners() */
+static void
+nel_retener(struct lab_data_buffer *b)
+{
+	if (b) {
+		wlr_buffer_lock(&b->base);
+	}
+}
+
+static void
+nel_soltar(struct lab_data_buffer *b)
+{
+	if (b) {
+		wlr_buffer_unlock(&b->base);
+	}
+}
+
 static void
 create_corners(struct theme *theme)
 {
@@ -1204,6 +1221,14 @@ create_corners(struct theme *theme)
 		theme->window[active].corner_top_left_normal = rounded_rect(&ctx);
 		ctx.corner = LAB_CORNER_TOP_RIGHT;
 		theme->window[active].corner_top_right_normal = rounded_rect(&ctx);
+		/*
+		 * Nel WM: keep our own lock. Once the scene uploads a buffer as a texture it unlocks it; with
+		 * no locks left the buffer «releases» and every scene node using it forgets it (buffer = NULL).
+		 * Window copies (nel-anim: flights, modes, overview) then lost both titlebar corners: the bar
+		 * looked 28 px narrower with square corners.
+		 */
+		nel_retener(theme->window[active].corner_top_left_normal);
+		nel_retener(theme->window[active].corner_top_right_normal);
 	}
 }
 
@@ -1552,6 +1577,8 @@ theme_finish(struct theme *theme)
 	}
 
 	for (int active = THEME_INACTIVE; active <= THEME_ACTIVE; active++) {
+		nel_soltar(theme->window[active].corner_top_left_normal);
+		nel_soltar(theme->window[active].corner_top_right_normal);
 		zdrop(&theme->window[active].corner_top_left_normal);
 		zdrop(&theme->window[active].corner_top_right_normal);
 		zdrop(&theme->window[active].shadow_corner_top);
