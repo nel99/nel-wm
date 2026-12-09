@@ -28,6 +28,7 @@
 #include "labwc.h"
 #include "nel-anim.h"
 #include "nel-areas.h"
+#include "nel-capsulas.h"
 #include "input/keyboard.h"
 #include "nel-barra.h"
 #include "nel-escala.h"
@@ -283,6 +284,10 @@ orden(struct server *server, const char *s)
 		nel_escala_orden(s + 7);
 		return;
 	}
+	if (!strncmp(s, "capsula ", 8)) {
+		nel_capsulas_orden(server, s + 8);
+		return;
+	}
 	if (!strncmp(s, "app ", 4)) {
 		orden_app(server, s + 4);
 		return;
@@ -388,6 +393,7 @@ nel_areas_init(struct server *server)
 void
 nel_areas_fin(void)
 {
+	nel_capsulas_fin();
 	if (fifo_src) {
 		wl_event_source_remove(fifo_src);
 		fifo_src = NULL;

@@ -12,6 +12,7 @@
 #include "labwc.h"
 #include "node.h"
 #include "ssd.h"
+#include "nel-capsulas.h"
 #include "view.h"
 #include "nel-effects.h"
 #include "view-impl-common.h"
@@ -757,6 +758,7 @@ xwayland_view_map(struct view *view)
 		 */
 	}
 
+	bool nel_primera = !view->been_mapped;
 	if (!view->been_mapped) {
 		check_natural_geometry(view);
 		set_initial_position(view, xwayland_surface);
@@ -776,6 +778,9 @@ xwayland_view_map(struct view *view)
 
 	view_impl_map(view);
 	view->been_mapped = true;
+	if (nel_primera) {
+		nel_capsulas_mapeada(view);	/* Nel WM: a capsule's window goes to its area and box */
+	}
 
 	/* Update usable area to account for XWayland "struts" (panels) */
 	if (xwayland_surface->strut_partial) {

@@ -13,6 +13,7 @@
 #include "snap-constraints.h"
 #include "view.h"
 #include "nel-escala.h"
+#include "nel-capsulas.h"
 #include "nel-effects.h"
 #include "view-impl-common.h"
 #include "window-rules.h"
@@ -161,6 +162,10 @@ handle_commit(struct wl_listener *listener, void *data)
 					toplevel->current.min_width, toplevel->current.min_height,
 					toplevel->current.max_width, toplevel->current.max_height,
 					&nw, &nh)) {
+			wlr_xdg_toplevel_set_size(toplevel, nw, nh);
+		}
+		/* Nel WM: a capsule is reopening this app: its saved size, from the first frame */
+		if (!toplevel->parent && nel_capsulas_tamano(toplevel->app_id, &nw, &nh)) {
 			wlr_xdg_toplevel_set_size(toplevel, nw, nh);
 		}
 		return;
@@ -712,6 +717,7 @@ xdg_toplevel_view_map(struct view *view)
 	}
 
 	view->mapped = true;
+	bool nel_primera = !view->been_mapped;
 
 	/*
 	 * An output should have been chosen when the surface was first
@@ -768,6 +774,9 @@ xdg_toplevel_view_map(struct view *view)
 
 	view_impl_map(view);
 	view->been_mapped = true;
+	if (nel_primera) {
+		nel_capsulas_mapeada(view);	/* Nel WM: a capsule's window goes to its area and box */
+	}
 }
 
 static void

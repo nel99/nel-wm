@@ -306,6 +306,8 @@ struct view {
 	struct wlr_box nel_icono;
 	/* Nel WM: output box last_layout_geometry was taken for (src/nel-pantalla.c) */
 	struct wlr_box nel_caja_layout;
+	/* Nel WM: stable id for Nel Cápsulas (src/nel-capsulas.c; 0 = not given yet) */
+	uint32_t nel_id;
 };
 
 struct view_query {
