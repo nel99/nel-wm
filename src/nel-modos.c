@@ -816,16 +816,17 @@ colocar_atenuar(struct view **vs, int n, struct wlr_box z, struct wlr_box pant)
 	struct wlr_box cajas[ESCALERA_MAX + 1];
 	cajas[0] = nel_anim_caja_visible(vs[0], vs[0]->pending);
 	struct wlr_box act = cajas[0];
-	float bw = act.width, bh = act.height;		/* la caja en la que cabe cada una: la de delante × 0,86 */
+	float bw, bh;		/* la caja en la que cabe cada una: la de delante × 0,88 */
 	static const float alfa[ESCALERA_MAX] = { 0.55f, 0.46f, 0.38f, 0.30f };
 	for (int i = 1; i <= detras; i++) {
 		struct wlr_box r = nel_anim_caja_visible(vs[i], vs[i]->current);
-		bw *= 0.86f;
-		bh *= 0.86f;
+		bw = cajas[i - 1].width * 0.88f;	/* más estrecha Y más baja que la de delante */
+		bh = cajas[i - 1].height * 0.88f;
 		float s = 0.5f;
 		if (r.width > 0 && r.height > 0) {
 			float sw = bw / r.width, sh = bh / r.height;
 			s = sw < sh ? sw : sh;
+			s = s > 1.0f ? 1.0f : s;	/* nunca más grande que la real */
 		}
 		struct wlr_box c = caja_escala(vs[i], 0, 0, s);
 		/* su esquina inferior izquierda, P px más fuera que la de la anterior */
@@ -1039,28 +1040,31 @@ colocar(void *data)
 		 * px más que la anterior desde el borde de arriba de la activa (no desde su centro: así asoman igual
 		 * aunque sean más pequeñas), con el abanico a los lados. La activa baja lo justo para dejar ese hueco.
 		 */
-		static const int abanico[4] = { 0, 40, -40, 70 };
-		const int A = NEL_MODOS_ASOMA;
+		static const int abanico[4] = { 0, 0, 0, 0 };	/* Manuel 09-12: centradas, sin abanico */
+		const int A = PASO_ESCALERA;	/* Manuel 09-12: más borde para pulsarlas */
 		int detras = n - 1 < 4 ? n - 1 : 4;
 		int arriba = detras * A + 16;
 		arriba = arriba > 34 + (int)(z.height * 0.14f) ? arriba : 34 + (int)(z.height * 0.14f);
 		int alto = (int)(z.height * 0.72f);
 		alto = alto < z.height - arriba ? alto : z.height - arriba;
 		struct wlr_box zona = { z.x + (int)(z.width * 0.15f), z.y + arriba, (int)(z.width * 0.7f), alto };
-		real_centrar(vs[0], zona);
+		real_a(vs[0], zona, true);	/* Manuel 09-12: grande, para que las de detrás también lo sean */
 		struct wlr_box pant = out ? output_usable_area_in_layout_coords(out) : z;
 		struct wlr_box cajas[5];
 		cajas[0] = nel_anim_caja_visible(vs[0], vs[0]->pending);
 		struct wlr_box act = cajas[0];
+		/* cada una cabe en la de delante × 0,88 (Manuel 09-12: siempre más pequeña que la anterior) */
+		float bw, bh;
 		for (int i = 1; i <= detras; i++) {
 			struct wlr_box r = nel_anim_caja_visible(vs[i], vs[i]->current);
-			float s = 1.0f;
+			bw = cajas[i - 1].width * 0.88f;	/* más estrecha Y más baja que la de delante */
+			bh = cajas[i - 1].height * 0.88f;
+			float s = 0.5f;
 			if (r.width > 0 && r.height > 0) {
-				float sw = (z.width * 0.7f) / r.width, sh = (z.height * 0.72f) / r.height;
+				float sw = bw / r.width, sh = bh / r.height;
 				s = sw < sh ? sw : sh;
-				s = s > 1.0f ? 1.0f : s;
+				s = s > 1.0f ? 1.0f : s;	/* nunca más grande que la real */
 			}
-			s *= 1.0f - 0.08f * i;
 			struct wlr_box c = caja_escala(vs[i], 0, 0, s);
 			c.x = act.x + (act.width - c.width) / 2 + abanico[i % 4];
 			c.y = act.y - i * A;
