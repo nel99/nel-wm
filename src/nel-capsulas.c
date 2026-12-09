@@ -15,6 +15,8 @@
  *                        configure (xdg) so the window appears already at its size. Waits 20 s at most.
  *   «capsula mover ID AREA X Y W H FLAGS»   the same for a window that is already open.
  *   «capsula olvidar»    drops the waiting placements.
+ *   «capsula cerrar ID»  asks that window to close, as its close button does (the app may ask to save first;
+ *                        nothing is ever killed).
  */
 #define _POSIX_C_SOURCE 200809L
 #include "nel-capsulas.h"
@@ -361,6 +363,18 @@ nel_capsulas_orden(struct server *server, const char *s)
 		return;
 	}
 	unsigned int id;
+	if (sscanf(s, "cerrar %u", &id) == 1) {
+		struct view *view;
+		wl_list_for_each(view, &server->views, link) {
+			if (view->nel_id == id && (view->mapped || view->minimized)) {
+				wlr_log(WLR_INFO, "nel-capsulas: cerrar %u (%s)", id,
+					view_get_string_prop(view, "app_id"));
+				view_close(view);
+				return;
+			}
+		}
+		return;
+	}
 	if (sscanf(s, "mover %u %d %d %d %d %d %7s", &id, &area, &b.x, &b.y, &b.width, &b.height, fl) >= 6) {
 		struct view *view;
 		wl_list_for_each(view, &server->views, link) {
