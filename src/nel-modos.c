@@ -844,6 +844,68 @@ colocar_atenuar(struct view **vs, int n, struct wlr_box z, struct wlr_box pant)
 	}
 }
 
+/* tamaño mínimo VISIBLE (con decoración) de la real */
+static void
+minimo_visible(struct view *view, int *w, int *h)
+{
+	struct border b = ssd_thickness(view);
+	struct view_size_hints sh = view_get_size_hints(view);
+	*w = (sh.min_width > 0 ? sh.min_width : 80) + b.left + b.right;
+	*h = (sh.min_height > 0 ? sh.min_height : 60) + b.top + b.bottom;
+}
+
+/*
+ * Mosaico: la activa en la parte grande (real) y las demás en una columna PEGADA a ella, cada una entera en su
+ * hueco (Manuel 09-12: antes las apps con tamaño mínimo grande —Firefox, Ajustes— se salían por la derecha y por
+ * abajo). La columna se ensancha hasta lo que pidan sus apps (como mucho la mitad); la que aun así no cabe en su
+ * hueco se ve entera reducida (copia, pegada a la izquierda del hueco); pulsarla la hace la activa.
+ */
+static void
+colocar_mosaico(struct view **vs, int n, struct wlr_box z)
+{
+	if (n == 1) {
+		real_centrar(vs[0], z);
+		return;
+	}
+	const int hueco = 14;
+	int otros = n - 1;
+	int hh = (z.height - (otros - 1) * hueco) / otros;
+	int col = (int)(z.width * 0.34f);
+	for (int i = 1; i < n; i++) {
+		int mw, mh;
+		minimo_visible(vs[i], &mw, &mh);
+		if (mh <= hh && mw > col) {
+			col = mw;
+		}
+	}
+	col = col > z.width / 2 ? z.width / 2 : col;
+	real_a(vs[0], (struct wlr_box){ z.x, z.y, z.width - col - hueco, z.height }, true);
+	struct wlr_box act = nel_anim_caja_visible(vs[0], vs[0]->pending);
+	int x = act.x + act.width + hueco;
+	if (x + col > z.x + z.width) {
+		col = z.x + z.width - x;	/* la activa no pudo encoger tanto (su mínimo): lo que queda */
+	}
+	for (int i = 1; i < n; i++) {
+		struct wlr_box hueco_i = { x, z.y + (i - 1) * (hh + hueco), col, hh };
+		int mw, mh;
+		minimo_visible(vs[i], &mw, &mh);
+		if (mw <= hueco_i.width && mh <= hueco_i.height) {
+			real_a(vs[i], hueco_i, true);
+			continue;		/* si era una copia, vuelve a su ventana (la marca «volver» de arriba) */
+		}
+		struct wlr_box r = nel_anim_caja_visible(vs[i], vs[i]->current);
+		float s = 0.3f;
+		if (r.width > 0 && r.height > 0) {
+			float sw = (float)hueco_i.width / r.width, sh = (float)hueco_i.height / r.height;
+			s = sw < sh ? sw : sh;
+			s = s > 1.0f ? 1.0f : s;
+		}
+		struct wlr_box c = caja_escala(vs[i], hueco_i.x, 0, s);
+		c.y = hueco_i.y + (hueco_i.height - c.height) / 2;
+		mini_poner(vs[i], c, 1.0f, i);
+	}
+}
+
 /* NEL_WM_STATS: cajas finales de delante a detrás (el banco comprueba con ellas lo que asoma) */
 static void
 registrar_cajas(struct view **vs, int n)
@@ -857,10 +919,13 @@ registrar_cajas(struct view **vs, int n)
 		for (int i = 1; i < n; i++) {
 			struct mini *m = mini_de(vs[i]);
 			struct wlr_box c;
-			if (!m || m->orden != o || m->a_hacia <= 0.0f) {
+			if (es("mosaico") && i == o && (!m || m->volver)) {
+				c = nel_anim_caja_visible(vs[i], vs[i]->pending);	/* real en su hueco */
+			} else if (!m || m->volver || m->orden != o || m->a_hacia <= 0.0f) {
 				continue;
+			} else {
+				c = m->hacia;
 			}
-			c = m->hacia;
 			k += snprintf(txt + k, sizeof(txt) - k, " %s=%d,%d,%dx%d",
 				view_get_string_prop(vs[i], "app_id"), c.x, c.y, c.width, c.height);
 		}
@@ -900,7 +965,7 @@ colocar(void *data)
 			mv->volver = true;
 		}
 	}
-	if (!M.raiz && (es("atenuar") || es("escenario") || es("bordes") || es("profundidad"))) {
+	if (!M.raiz && (es("atenuar") || es("mosaico") || es("escenario") || es("bordes") || es("profundidad"))) {
 		M.raiz = wlr_scene_tree_create(ws->tree);
 		wlr_scene_node_lower_to_bottom(&M.raiz->node);
 		M.ws = ws;
@@ -968,18 +1033,7 @@ colocar(void *data)
 	if (n && es("atenuar")) {
 		colocar_atenuar(vs, n, z, out ? output_usable_area_in_layout_coords(out) : z);
 	} else if (n && es("mosaico")) {
-		/* reales repartidas sin taparse: la activa en la parte grande, las demás en una columna */
-		if (n == 1) {
-			real_centrar(vs[0], z);
-		} else {
-			int col = (int)(z.width * 0.34f), hueco = 14;
-			real_a(vs[0], (struct wlr_box){ z.x, z.y, z.width - col - hueco, z.height }, true);
-			int hh = (z.height - (n - 2) * hueco) / (n - 1);
-			for (int i = 1; i < n; i++) {
-				real_a(vs[i], (struct wlr_box){ z.x + z.width - col, z.y + (i - 1) * (hh + hueco), col, hh },
-					true);
-			}
-		}
+		colocar_mosaico(vs, n, z);
 	} else if (n && es("escenario")) {
 		/*
 		 * Side column sized by how many windows it holds (Manuel, 05-12): 1–2 → up to 480 px wide and
@@ -1116,7 +1170,7 @@ colocar(void *data)
 		}
 	}
 	ordenar_minis();
-	if (getenv("NEL_WM_STATS") && n && !es("libre") && !es("mosaico")) {
+	if (getenv("NEL_WM_STATS") && n && !es("libre")) {
 		registrar_cajas(vs, n);
 	}
 	animar();
