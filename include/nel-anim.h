@@ -52,7 +52,11 @@ void nel_anim_view_map(struct view *view);
 void nel_anim_view_unmap(struct view *view);
 /* view_close(): copy the window now (apps drop their content before the unmap arrives) */
 void nel_anim_view_cerrar_pedido(struct view *view);
+/* la ventana cambió de caja (maximizar, ajustar a un borde o a una región, mover/crecer con el teclado):
+ * se desliza de «antes» (caja visible) a la nueva */
 void nel_anim_view_maximize(struct view *view, struct wlr_box antes);
+/* curva de los cambios de sitio y tamaño: cubic-bezier(0.4, 0, 0.2, 1) */
+float nel_curva_estandar(float x);
 void nel_anim_view_destroy(struct view *view);
 /* Caja visible de una ventana (contenido + decoración), en coordenadas de la escena */
 struct wlr_box nel_anim_caja_visible(struct view *view, struct wlr_box geo);

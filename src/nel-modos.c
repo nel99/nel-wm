@@ -572,28 +572,7 @@ ordenar_minis(void)
 static float
 curva_modos(float x)
 {
-	if (x <= 0.0f) {
-		return 0.0f;
-	}
-	if (x >= 1.0f) {
-		return 1.0f;
-	}
-	const float x1 = 0.4f, y1 = 0.0f, x2 = 0.2f, y2 = 1.0f;
-	float t = x;
-	for (int i = 0; i < 8; i++) {		/* Newton: el t de la curva cuya x es «x» */
-		float u = 1.0f - t;
-		float bx = 3 * u * u * t * x1 + 3 * u * t * t * x2 + t * t * t - x;
-		float dx = 3 * u * u * x1 + 6 * u * t * (x2 - x1) + 3 * t * t * (1.0f - x2);
-		if (bx > -1e-4f && bx < 1e-4f) {
-			break;
-		}
-		if (dx > 1e-6f) {
-			t -= bx / dx;
-		}
-		t = t < 0.0f ? 0.0f : t > 1.0f ? 1.0f : t;
-	}
-	float u = 1.0f - t;
-	return 3 * u * u * t * y1 + 3 * u * t * t * y2 + t * t * t;
+	return nel_curva_estandar(x);
 }
 
 /* coloca copias, opacidades y vuelos para el instante «t»; devuelve el avance lineal (≥1 = terminado) */

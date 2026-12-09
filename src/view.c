@@ -1970,7 +1970,9 @@ view_move_to_edge(struct view *view, enum view_edge direction, bool snap_to_wind
 
 	if (dx != 0 || dy != 0) {
 		/* Move the window if a change was discovered */
+		struct wlr_box nel_antes = nel_anim_caja_visible(view, view->current);	/* Nel WM */
 		view_move(view, view->pending.x + dx, view->pending.y + dy);
+		nel_anim_view_maximize(view, nel_antes);
 		return;
 	}
 
@@ -2057,7 +2059,9 @@ view_grow_to_edge(struct view *view, enum view_edge direction)
 
 	struct wlr_box geo;
 	snap_grow_to_next_edge(view, direction, &geo);
+	struct wlr_box nel_antes = nel_anim_caja_visible(view, view->current);	/* Nel WM */
 	view_move_resize(view, geo);
+	nel_anim_view_maximize(view, nel_antes);
 }
 
 void
@@ -2079,7 +2083,9 @@ view_shrink_to_edge(struct view *view, enum view_edge direction)
 
 	struct wlr_box geo = view->pending;
 	snap_shrink_to_next_edge(view, direction, &geo);
+	struct wlr_box nel_antes = nel_anim_caja_visible(view, view->current);	/* Nel WM */
 	view_move_resize(view, geo);
+	nel_anim_view_maximize(view, nel_antes);
 }
 
 enum view_axis
@@ -2159,6 +2165,7 @@ view_snap_to_edge(struct view *view, enum view_edge edge,
 	}
 
 	view_set_shade(view, false);
+	struct wlr_box nel_antes = nel_anim_caja_visible(view, view->current);	/* Nel WM: se desliza */
 
 	if (across_outputs && view->tiled == edge && view->maximized == VIEW_AXIS_NONE) {
 		/* We are already tiled for this edge; try to switch outputs */
@@ -2174,6 +2181,7 @@ view_snap_to_edge(struct view *view, enum view_edge edge,
 			 * original edge.
 			 */
 			view_apply_tiled_geometry(view);
+			nel_anim_view_maximize(view, nel_antes);
 			return;
 		}
 
@@ -2195,6 +2203,7 @@ view_snap_to_edge(struct view *view, enum view_edge edge,
 	view->tiled = edge;
 	view_notify_tiled(view);
 	view_apply_tiled_geometry(view);
+	nel_anim_view_maximize(view, nel_antes);
 }
 
 void
@@ -2215,6 +2224,7 @@ view_snap_to_region(struct view *view, struct region *region,
 	}
 
 	view_set_shade(view, false);
+	struct wlr_box nel_antes = nel_anim_caja_visible(view, view->current);	/* Nel WM: se desliza */
 
 	if (view->maximized != VIEW_AXIS_NONE) {
 		/* Unmaximize + keep using existing natural_geometry */
@@ -2229,6 +2239,7 @@ view_snap_to_region(struct view *view, struct region *region,
 	view->tiled_region = region;
 	view_notify_tiled(view);
 	view_apply_region_geometry(view);
+	nel_anim_view_maximize(view, nel_antes);
 }
 
 void
