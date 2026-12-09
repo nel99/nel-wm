@@ -14,6 +14,8 @@ bool nel_vista_activa(void);
 void nel_vista_abrir(struct server *server);
 /* Ventanas del área actual repartidas en cuadrícula (orden «ventanas», Super+Tab) */
 void nel_vista_ventanas(struct server *server);
+/* las ventanas de TODAS las áreas (2.º acercamiento a la esquina activa; orden «todas» de la FIFO) */
+void nel_vista_todas(struct server *server);
 /* Cierra al instante, sin animación (p. ej. antes de un cambio de área externo) */
 void nel_vista_cancelar(void);
 

@@ -10,7 +10,8 @@
  *   - Arrastrar una ventana a otro recuadro: moverla a esa área (como «Mover a área de trabajo»).
  *   - Escape o clic fuera de los recuadros: volver al área actual.
  * Se abre con la orden «vista» del canal de áreas (botón «Ver todas» del panel de la isla)
- * o llevando el puntero a la esquina superior izquierda (150 ms).
+ * o llevando el puntero a la esquina superior izquierda (150 ms); con la vista abierta, apartarse y volver a la
+ * esquina enseña las ventanas de TODAS las áreas (orden «todas» de la FIFO).
  *
  * Modo «ventanas» (orden «ventanas», Super+Tab o «Ver ventanas» en la isla): las ventanas del
  * área actual (también las minimizadas) se encogen y se reparten en una cuadrícula con su título;
@@ -54,6 +55,7 @@ struct mini {
 	/* modo ventanas */
 	struct wlr_box destino;	/* hueco en la cuadrícula */
 	bool minimizada;
+	bool otra;		/* «todas»: ventana de otra área (aparece con un fundido, no desde su sitio) */
 	struct wlr_scene_rect *marco;
 	struct wlr_scene_shadow *sombra;	/* sombra suave propia (la de la ventana no se copia) */
 	struct scaled_font_buffer *titulo;
@@ -100,6 +102,9 @@ static struct {
 	/* esquina activa */
 	struct wl_event_source *esquina_timer;
 	bool en_esquina;
+	bool salio_esquina;	/* vista de áreas abierta: el puntero se apartó de la esquina (2.º acercamiento) */
+	bool todas;		/* modo ventanas con las de TODAS las áreas */
+	bool velo_lleno;	/* viene de la vista de áreas: el velo ya está puesto */
 } V = { .pulsada = -1, .encima = -1 };
 
 static float BLANCO[4] = { 1, 1, 1, 1 };
@@ -164,13 +169,13 @@ static float COL_ATENUAR[4] = { 0, 0, 0, 0.15f };
 static void
 dibujar_ventanas(float p)
 {
-	color_alfa(V.velo, COL_VELO, p * V.velo_alfa / COL_VELO[3]);
+	color_alfa(V.velo, COL_VELO, (V.velo_lleno ? 1.0f : p) * V.velo_alfa / COL_VELO[3]);
 	int i = 0;
 	struct mini *m;
 	wl_array_for_each(m, &V.minis) {
-		if (m->minimizada) {
+		if (m->minimizada || m->otra) {
 			m->ahora = m->destino;
-			nel_copia_colocar(m->copia, m->ahora, 0.7f * p);
+			nel_copia_colocar(m->copia, m->ahora, (m->minimizada ? 0.7f : 1.0f) * p);
 		} else {
 			m->ahora = mezclar(m->real, m->destino, p);
 			nel_copia_colocar(m->copia, m->ahora, 1.0f);
@@ -263,6 +268,8 @@ destruir_todo(void)
 	V.encima = -1;
 	V.arrastrando = false;
 	V.fase = CERRADA;
+	V.todas = false;
+	V.velo_lleno = false;
 	nel_modos_pausar(false);
 }
 
@@ -292,7 +299,7 @@ crear_minis_area(int area)
 				break;
 			}
 			*m = (struct mini){ .view = view, .copia = c, .area = area, .real = real,
-				.minimizada = view->minimized };
+				.minimizada = view->minimized, .otra = area != V.actual };
 			break;
 		}
 	}
@@ -574,15 +581,20 @@ abrir(struct server *server, enum modo modo)
 		wlr_scene_rect_set_backdrop_blur(V.velo, true);
 		wlr_scene_rect_set_backdrop_blur_optimized(V.velo, true);
 		/* vista de áreas más negra: con fondos claros los recuadros no se distinguían */
-		V.velo_alfa = modo == MODO_AREAS ? 0.65f : COL_VELO[3];
+		V.velo_alfa = modo == MODO_AREAS || V.todas ? 0.65f : COL_VELO[3];
 	} else {
-		V.velo_alfa = modo == MODO_AREAS ? 0.94f : 0.88f;
+		V.velo_alfa = modo == MODO_AREAS || V.todas ? 0.94f : 0.88f;
 	}
 	/* los modos de ventana se apartan: aquí se copian las ventanas reales tal cual */
 	nel_modos_pausar(true);
 	wl_array_init(&V.minis);
 	if (modo == MODO_VENTANAS) {
-		crear_minis_area(V.actual);
+		for (int a = 0; a < V.n; a++) {
+			if (a != V.actual && V.todas) {
+				crear_minis_area(a);
+			}
+		}
+		crear_minis_area(V.actual);	/* las del área actual, las últimas: encima */
 		if (V.minis.size == 0) {
 			destruir_todo();	/* sin ventanas en el área: nada que enseñar */
 			return;
@@ -601,6 +613,7 @@ abrir(struct server *server, enum modo modo)
 	V.sel = V.actual;		/* al entrar, la elegida es el área actual */
 	V.enfocar = NULL;
 	V.pulsada = -1;
+	V.salio_esquina = false;
 	V.fase = rc.nel_anim > 0 ? ABRIENDO : ABIERTA;
 	V.t0 = ahora_ms();
 	V.fotogramas = 0;
@@ -707,14 +720,48 @@ rehacer_minis(void)
 	dibujar(1.0f);
 }
 
+/*
+ * Esquina activa (Manuel 09-12): el 1.er acercamiento abre la vista de los escritorios; con ella abierta, apartarse
+ * y volver a la esquina enseña TODAS las ventanas abiertas (de todas las áreas). El velo se queda puesto: las
+ * ventanas salen de los recuadros sin parpadeo.
+ */
+static void
+pasar_a_todas(struct server *server)
+{
+	destruir_todo();	/* mismo evento: no se llega a dibujar nada sin velo */
+	V.todas = true;
+	V.velo_lleno = true;
+	abrir(server, MODO_VENTANAS);
+	if (V.fase == CERRADA) {	/* sin ventanas abiertas */
+		V.todas = false;
+		V.velo_lleno = false;
+	}
+}
+
 static int
 esquina_cumplida(void *data)
 {
 	struct server *server = data;
 	if (V.en_esquina && V.fase == CERRADA) {
 		nel_vista_abrir(server);
+	} else if (V.en_esquina && V.salio_esquina && V.fase == ABIERTA && V.modo == MODO_AREAS) {
+		pasar_a_todas(server);
 	}
 	return 0;
+}
+
+void
+nel_vista_todas(struct server *server)
+{
+	if (V.fase == ABIERTA && V.modo == MODO_AREAS) {
+		pasar_a_todas(server);
+	} else if (V.fase == CERRADA) {
+		V.todas = true;
+		abrir(server, MODO_VENTANAS);
+		if (V.fase == CERRADA) {
+			V.todas = false;
+		}
+	}
 }
 
 bool
@@ -740,6 +787,18 @@ nel_vista_movimiento(struct server *server)
 			V.en_esquina = false;
 		}
 		return false;
+	}
+	if (V.modo == MODO_AREAS && V.fase == ABIERTA) {
+		bool en = x <= V.pantalla.x + 1 && y <= V.pantalla.y + 1;
+		if (x > V.pantalla.x + 40 || y > V.pantalla.y + 40) {
+			V.salio_esquina = true;
+		}
+		if (en && V.salio_esquina && !V.en_esquina) {
+			V.en_esquina = true;
+			wl_event_source_timer_update(V.esquina_timer, 150);
+		} else if (!en) {
+			V.en_esquina = false;
+		}
 	}
 	cursor_set(&server->seat, LAB_CURSOR_DEFAULT);
 	if (V.modo == MODO_VENTANAS) {
@@ -789,8 +848,8 @@ nel_vista_boton(struct server *server, uint32_t boton, bool pulsado)
 	if (V.modo == MODO_VENTANAS) {
 		if (!pulsado) {
 			int i = mini_en(x, y);
-			struct view *v = i >= 0 ? ((struct mini *)V.minis.data)[i].view : NULL;
-			cerrar_hacia(V.actual, v);
+			struct mini *m = i >= 0 ? &((struct mini *)V.minis.data)[i] : NULL;
+			cerrar_hacia(m ? m->area : V.actual, m ? m->view : NULL);	/* «todas»: va a su área */
 		}
 		return true;
 	}

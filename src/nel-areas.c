@@ -305,6 +305,10 @@ orden(struct server *server, const char *s)
 		wlr_log(WLR_INFO, "nel-areas: modo desconocido «%s»", s + 5);
 		return;
 	}
+	if (!strncmp(s, "todas", 5)) {
+		nel_vista_todas(server);
+		return;
+	}
 	if (!strncmp(s, "ventanas", 8)) {
 		nel_vista_ventanas(server);
 		return;
