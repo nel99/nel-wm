@@ -4,8 +4,8 @@
  *
  * Un modo global para todos los escritorios (orden «modo X» de nel-areas.c; lo elige la isla):
  *   libre        como siempre, nada se mueve solo
- *   atenuar      la activa nítida y centrada; las demás translúcidas (opacidad de sus piezas, sin desenfoque)
- *                y repartidas alrededor, asomando al menos NEL_MODOS_ASOMA px
+ *   atenuar      la activa grande; las demás, copias translúcidas más pequeñas en escalera hacia la esquina
+ *                inferior izquierda (cada una asoma PASO_ESCALERA px de la anterior)
  *   escenario    la activa en el centro; las demás reducidas en una columna a la izquierda
  *   mosaico      ventanas reales repartidas sin taparse: la activa en la parte grande, las demás al lado
  *   bordes       la activa en el centro; las demás pegadas a los bordes (asoman al pasar el puntero)
@@ -794,71 +794,52 @@ devolver_geometria(struct view *view)
 	view->nel_modo.libre = false;
 }
 
-/* tamaño visible de la real dentro de «z» (nunca más que la zona ni menos que el mínimo de la app) */
-static struct wlr_box
-caja_real_en(struct view *view, struct wlr_box z)
-{
-	struct wlr_box r = nel_anim_caja_visible(view, view->pending);
-	struct border b = ssd_thickness(view);
-	struct view_size_hints h = view_get_size_hints(view);
-	r.width = r.width > z.width ? z.width : r.width;
-	r.height = r.height > z.height ? z.height : r.height;
-	int mw = h.min_width + b.left + b.right, mh = h.min_height + b.top + b.bottom;
-	r.width = r.width < mw ? mw : r.width;
-	r.height = r.height < mh ? mh : r.height;
-	return r;
-}
-
 /*
- * Atenuar: la activa centrada, con hueco alrededor para las demás, que se reparten por orden de uso
- * arriba, a la izquierda, a la derecha y abajo (la 5.ª otra vez arriba, 48 px más fuera…), sin cambiar
- * de tamaño salvo que no quepan, y cada una asomando al menos NEL_MODOS_ASOMA.
+ * Atenuar (Manuel, 09-12): la activa GRANDE (hasta el 80 % × 86 % del área útil) y las demás detrás de ella en
+ * escalera hacia la esquina inferior izquierda: copias translúcidas, cada una más pequeña que la de delante y
+ * asomando PASO_ESCALERA px por la izquierda y por abajo de la anterior. Pulsar una la trae delante y la agranda
+ * (la activa pasa a su sitio y se encoge: lo hace solo la animación de copias y vuelos).
  */
+#define PASO_ESCALERA 60
+#define ESCALERA_MAX 4
 static void
 colocar_atenuar(struct view **vs, int n, struct wlr_box z, struct wlr_box pant)
 {
-	const int A = NEL_MODOS_ASOMA;
-	int otros = n - 1, cuantas[4];
-	for (int l = 0; l < 4; l++) {
-		cuantas[l] = otros / 4 + (l < otros % 4);
-	}
-	struct wlr_box zona = { z.x + cuantas[IZQUIERDA] * A, z.y + cuantas[ARRIBA] * A,
-		z.width - (cuantas[IZQUIERDA] + cuantas[DERECHA]) * A,
-		z.height - (cuantas[ARRIBA] + cuantas[ABAJO]) * A };
-	real_centrar(vs[0], zona);
-	struct wlr_box cajas[64];
+	const int P = PASO_ESCALERA;
+	int detras = n - 1 < ESCALERA_MAX ? n - 1 : ESCALERA_MAX;
+	int hueco = detras * P;
+	struct wlr_box zona = { z.x + hueco, z.y, z.width - hueco, z.height - hueco };
+	int w = (int)(z.width * 0.80f), h = (int)(z.height * 0.86f);
+	w = w < zona.width ? w : zona.width;
+	h = h < zona.height ? h : zona.height;
+	real_a(vs[0], (struct wlr_box){ zona.x + (zona.width - w) / 2, zona.y + (zona.height - h) / 2, w, h }, true);
+	struct wlr_box cajas[ESCALERA_MAX + 1];
 	cajas[0] = nel_anim_caja_visible(vs[0], vs[0]->pending);
 	struct wlr_box act = cajas[0];
-	int cx = act.x + act.width / 2, cy = act.y + act.height / 2;
-	for (int i = 1; i < n; i++) {
-		struct view *v = vs[i];
-		v->nel_modo.libre = false;	/* las de detrás siempre se colocan (si no, podrían quedar tapadas) */
-		enum lado l = (i - 1) % 4;
-		int d = (i - 1) / 4 + 1;
-		struct wlr_box c = caja_real_en(v, z);
-		switch (l) {
-		case ARRIBA:
-			c.x = cx - c.width / 2;
-			c.y = act.y - d * A;
-			break;
-		case IZQUIERDA:
-			c.x = act.x - d * A;
-			c.y = cy - c.height / 2;
-			break;
-		case DERECHA:
-			c.x = act.x + act.width + d * A - c.width;
-			c.y = cy - c.height / 2;
-			break;
-		case ABAJO:
-			c.x = cx - c.width / 2;
-			c.y = act.y + act.height + d * A - c.height;
-			break;
+	float bw = act.width, bh = act.height;		/* la caja en la que cabe cada una: la de delante × 0,86 */
+	static const float alfa[ESCALERA_MAX] = { 0.55f, 0.46f, 0.38f, 0.30f };
+	for (int i = 1; i <= detras; i++) {
+		struct wlr_box r = nel_anim_caja_visible(vs[i], vs[i]->current);
+		bw *= 0.86f;
+		bh *= 0.86f;
+		float s = 0.5f;
+		if (r.width > 0 && r.height > 0) {
+			float sw = bw / r.width, sh = bh / r.height;
+			s = sw < sh ? sw : sh;
 		}
-		c.x = c.x < z.x ? z.x : c.x + c.width > z.x + z.width ? z.x + z.width - c.width : c.x;
-		c.y = c.y < z.y ? z.y : c.y + c.height > z.y + z.height ? z.y + z.height - c.height : c.y;
-		c = asegurar_asoma(c, l, cajas, i, pant);
-		real_a(v, c, true);
-		cajas[i] = nel_anim_caja_visible(v, v->pending);
+		struct wlr_box c = caja_escala(vs[i], 0, 0, s);
+		/* su esquina inferior izquierda, P px más fuera que la de la anterior */
+		c.x = act.x - i * P;
+		c.y = act.y + act.height + i * P - c.height;
+		c.x = c.x < pant.x ? pant.x : c.x;
+		c.y = c.y + c.height > pant.y + pant.height ? pant.y + pant.height - c.height : c.y;
+		c = asegurar_asoma(c, IZQUIERDA, cajas, i, pant);
+		cajas[i] = c;
+		mini_poner(vs[i], c, alfa[i - 1], i);
+	}
+	/* las más antiguas no se ven (se llega a ellas con la barra o Super+Tab) */
+	for (int i = detras + 1; i < n; i++) {
+		mini_poner(vs[i], caja_escala(vs[i], act.x - detras * P, act.y + act.height, 0.3f), 0.0f, 9);
 	}
 }
 
@@ -875,17 +856,10 @@ registrar_cajas(struct view **vs, int n)
 		for (int i = 1; i < n; i++) {
 			struct mini *m = mini_de(vs[i]);
 			struct wlr_box c;
-			if (!es("atenuar")) {
-				if (!m || m->orden != o || m->a_hacia <= 0.0f) {
-					continue;
-				}
-				c = m->hacia;
-			} else {
-				if (i != o) {
-					continue;
-				}
-				c = nel_anim_caja_visible(vs[i], vs[i]->pending);
+			if (!m || m->orden != o || m->a_hacia <= 0.0f) {
+				continue;
 			}
+			c = m->hacia;
 			k += snprintf(txt + k, sizeof(txt) - k, " %s=%d,%d,%dx%d",
 				view_get_string_prop(vs[i], "app_id"), c.x, c.y, c.width, c.height);
 		}
@@ -918,14 +892,14 @@ colocar(void *data)
 		/* otra área: fuera las copias de la de antes, sin animar */
 		quitar_minis(true);
 		vuelos_fin(true);
-	} else if (es("libre") || es("atenuar") || es("mosaico")) {
+	} else if (es("libre") || es("mosaico")) {
 		/* modo sin copias: cada copia vuelve a su ventana (y al terminar se ve la real) */
 		struct mini *mv;
 		wl_array_for_each(mv, &M.minis) {
 			mv->volver = true;
 		}
 	}
-	if (!M.raiz && (es("escenario") || es("bordes") || es("profundidad"))) {
+	if (!M.raiz && (es("atenuar") || es("escenario") || es("bordes") || es("profundidad"))) {
 		M.raiz = wlr_scene_tree_create(ws->tree);
 		wlr_scene_node_lower_to_bottom(&M.raiz->node);
 		M.ws = ws;
@@ -977,8 +951,9 @@ colocar(void *data)
 		wl_list_for_each(v, &server->views, link) {
 			if (v->workspace != ws || !v->mapped || v->minimized || v == activa
 					|| v == server->active_view || view_is_always_on_top(v)
-					|| view_contains_window_type(v, NET_WM_WINDOW_TYPE_DIALOG)) {
-				continue;
+					|| view_contains_window_type(v, NET_WM_WINDOW_TYPE_DIALOG)
+					|| !fuera_de_modo(v)) {
+				continue;		/* las del modo van como copias en la escalera */
 			}
 			a = alfa_de(v, true);
 			if (a) {
