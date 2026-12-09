@@ -15,6 +15,8 @@
  *                        configure (xdg) so the window appears already at its size. Waits 20 s at most.
  *   «capsula mover ID AREA X Y W H FLAGS»   the same for a window that is already open.
  *   «capsula olvidar»    drops the waiting placements.
+ *   «capsula subir ID»   brings that window to the front of its area (to rebuild the saved stacking);
+ *   «capsula enfocar»    focuses the topmost window of the current area.
  *   «capsula cerrar ID»  asks that window to close, as its close button does (the app may ask to save first;
  *                        nothing is ever killed).
  */
@@ -363,6 +365,20 @@ nel_capsulas_orden(struct server *server, const char *s)
 		return;
 	}
 	unsigned int id;
+	if (!strncmp(s, "enfocar", 7)) {
+		desktop_focus_topmost_view(server);
+		return;
+	}
+	if (sscanf(s, "subir %u", &id) == 1) {
+		struct view *view;
+		wl_list_for_each(view, &server->views, link) {
+			if (view->nel_id == id && view->mapped) {
+				view_move_to_front(view);
+				return;
+			}
+		}
+		return;
+	}
 	if (sscanf(s, "cerrar %u", &id) == 1) {
 		struct view *view;
 		wl_list_for_each(view, &server->views, link) {
