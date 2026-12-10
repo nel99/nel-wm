@@ -5,6 +5,7 @@
 #include "labwc.h"
 #include "ssd-internal.h"
 #include "theme.h"
+#include "nel-oscura.h"
 #include "view.h"
 
 #define FOR_EACH_STATE(ssd, tmp) FOR_EACH(tmp, \
@@ -18,7 +19,7 @@ ssd_border_create(struct ssd *ssd)
 	assert(!ssd->border.tree);
 
 	struct view *view = ssd->view;
-	struct theme *theme = view->server->theme;
+	struct theme *theme = nel_tema_de(view);
 	int width = view->current.width;
 	int height = view_effective_height(view, /* use_pending */ false);
 	int full_width = width + 2 * theme->border_width;
@@ -89,7 +90,7 @@ ssd_border_update(struct ssd *ssd)
 		ssd->margin = ssd_thickness(ssd->view);
 	}
 
-	struct theme *theme = view->server->theme;
+	struct theme *theme = nel_tema_de(view);
 
 	int width = view->current.width;
 	int height = view_effective_height(view, /* use_pending */ false);

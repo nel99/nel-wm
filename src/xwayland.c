@@ -13,6 +13,7 @@
 #include "node.h"
 #include "ssd.h"
 #include "nel-capsulas.h"
+#include "nel-oscura.h"
 #include "view.h"
 #include "nel-effects.h"
 #include "view-impl-common.h"
@@ -780,6 +781,7 @@ xwayland_view_map(struct view *view)
 	view->been_mapped = true;
 	if (nel_primera) {
 		nel_capsulas_mapeada(view);	/* Nel WM: a capsule's window goes to its area and box */
+		nel_oscura_mapeada(view);	/* Nel WM: light/dark title bar asked by its app */
 	}
 
 	/* Update usable area to account for XWayland "struts" (panels) */

@@ -8,6 +8,7 @@
 #include "labwc.h"
 #include "ssd-internal.h"
 #include "theme.h"
+#include "nel-oscura.h"
 #include "view.h"
 
 static struct ssd_part *
@@ -24,7 +25,7 @@ void
 ssd_extents_create(struct ssd *ssd)
 {
 	struct view *view = ssd->view;
-	struct theme *theme = view->server->theme;
+	struct theme *theme = nel_tema_de(view);
 	struct wl_list *part_list = &ssd->extents.parts;
 
 	int border_width = MAX(0, MAX(rc.resize_minimum_area, theme->border_width));
@@ -63,7 +64,7 @@ ssd_extents_update(struct ssd *ssd)
 		return;
 	}
 
-	struct theme *theme = view->server->theme;
+	struct theme *theme = nel_tema_de(view);
 
 	int width = view->current.width;
 	int height = view_effective_height(view, /* use_pending */ false);

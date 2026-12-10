@@ -698,6 +698,20 @@ app_id_valido(const char *a)
 	return true;
 }
 
+/* apps que se abren siempre con su propio tamaño (Nel Terminal: cuadrada): ni se recuerda ni se aplica */
+static const char *const NO_RECORDAR[] = { "os.nel.Terminal", NULL };
+
+static bool
+sin_recuerdo(const char *app_id)
+{
+	for (int i = 0; NO_RECORDAR[i]; i++) {
+		if (!strcmp(app_id, NO_RECORDAR[i])) {
+			return true;
+		}
+	}
+	return false;
+}
+
 static struct recuerdo *
 buscar(const char *app_id)
 {
@@ -792,7 +806,7 @@ recordar(struct view *view, int w, int h)
 		return;
 	}
 	const char *app_id = view_get_string_prop(view, "app_id");
-	if (!app_id_valido(app_id)) {
+	if (!app_id_valido(app_id) || sin_recuerdo(app_id)) {
 		return;
 	}
 	leer_recuerdos();
@@ -806,7 +820,7 @@ bool
 nel_escala_recordado(struct view *view, const char *app_id, int min_w, int min_h,
 		int max_w, int max_h, int *w, int *h)
 {
-	if (!rc.nel_scale_remember || !app_id_valido(app_id)) {
+	if (!rc.nel_scale_remember || !app_id_valido(app_id) || sin_recuerdo(app_id)) {
 		return false;
 	}
 	/* diálogos y ventanas de tamaño fijo: como labwc (contains_window_type) */

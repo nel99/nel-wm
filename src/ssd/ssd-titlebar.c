@@ -17,6 +17,7 @@
 #include "node.h"
 #include "ssd-internal.h"
 #include "theme.h"
+#include "nel-oscura.h"
 #include "view.h"
 
 #define FOR_EACH_STATE(ssd, tmp) FOR_EACH(tmp, \
@@ -32,7 +33,7 @@ void
 ssd_titlebar_create(struct ssd *ssd)
 {
 	struct view *view = ssd->view;
-	struct theme *theme = view->server->theme;
+	struct theme *theme = nel_tema_de(view);
 	int width = view->current.width;
 	int corner_width = ssd_get_corner_width();
 
@@ -146,7 +147,7 @@ set_squared_corners(struct ssd *ssd, bool enable)
 	struct view *view = ssd->view;
 	int width = view->current.width;
 	int corner_width = ssd_get_corner_width();
-	struct theme *theme = view->server->theme;
+	struct theme *theme = nel_tema_de(view);
 
 	struct ssd_part *part;
 	struct ssd_sub_tree *subtree;
@@ -229,13 +230,13 @@ static void
 update_visible_buttons(struct ssd *ssd)
 {
 	struct view *view = ssd->view;
-	int width = view->current.width - (2 * view->server->theme->window_titlebar_padding_width);
-	int button_spacing = view->server->theme->window_button_spacing;
+	int width = view->current.width - (2 * nel_tema_de(view)->window_titlebar_padding_width);
+	int button_spacing = nel_tema_de(view)->window_button_spacing;
 	int button_count_left = wl_list_length(&rc.title_buttons_left);
 	int button_count_right = wl_list_length(&rc.title_buttons_right);
 
 	/* Make sure infinite loop never occurs */
-	assert(view->server->theme->window_button_width > 0);
+	assert(nel_tema_de(view)->window_button_width > 0);
 
 	/*
 	 * The corner-left button is lastly removed as it's usually a window
@@ -282,7 +283,7 @@ ssd_titlebar_update(struct ssd *ssd)
 	struct view *view = ssd->view;
 	int width = view->current.width;
 	int corner_width = ssd_get_corner_width();
-	struct theme *theme = view->server->theme;
+	struct theme *theme = nel_tema_de(view);
 
 	bool maximized = view->maximized == VIEW_AXIS_BOTH;
 	bool squared = ssd_should_be_squared(ssd);
@@ -393,7 +394,7 @@ static void
 ssd_update_title_positions(struct ssd *ssd, int offset_left, int offset_right)
 {
 	struct view *view = ssd->view;
-	struct theme *theme = view->server->theme;
+	struct theme *theme = nel_tema_de(view);
 	int width = view->current.width;
 	int title_bg_width = width - offset_left - offset_right;
 
@@ -449,8 +450,8 @@ static void
 get_title_offsets(struct ssd *ssd, int *offset_left, int *offset_right)
 {
 	struct ssd_sub_tree *subtree = &ssd->titlebar.active;
-	int button_spacing = ssd->view->server->theme->window_button_spacing;
-	int padding_width = ssd->view->server->theme->window_titlebar_padding_width;
+	int button_spacing = nel_tema_de(ssd->view)->window_button_spacing;
+	int padding_width = nel_tema_de(ssd->view)->window_titlebar_padding_width;
 	*offset_left = padding_width;
 	*offset_right = padding_width;
 
@@ -482,7 +483,7 @@ ssd_update_title(struct ssd *ssd)
 		return;
 	}
 
-	struct theme *theme = view->server->theme;
+	struct theme *theme = nel_tema_de(view);
 	struct ssd_state_title *state = &ssd->state.title;
 	bool title_unchanged = state->text && !strcmp(title, state->text);
 

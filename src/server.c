@@ -43,6 +43,7 @@
 #include "input/keyboard.h"
 #include <scenefx/render/fx_renderer/fx_renderer.h>
 #include "labwc.h"
+#include "nel-oscura.h"
 #include "nel-areas.h"
 #include "nel-barra.h"
 #include "nel-vista.h"
@@ -81,6 +82,7 @@ reload_config_and_theme(struct server *server)
 	rcxml_read(rc.config_file);
 	theme_finish(server->theme);
 	theme_init(server->theme, server, rc.theme_name);
+	nel_oscura_cargar(server);
 
 #if HAVE_LIBSFDO
 	desktop_entry_finish(server);
