@@ -20,6 +20,7 @@ labwc_sources = files(
   'nel-fundido.c',
   'nel-areas.c',
   'nel-capsulas.c',
+  'nel-oscura.c',
   'nel-vista.c',
   'nel-barra.c',
   'nel-pantalla.c',

@@ -10,6 +10,7 @@
 #include "common/spawn.h"
 #include "config/session.h"
 #include "labwc.h"
+#include "nel-oscura.h"
 #include "theme.h"
 #include "menu/menu.h"
 
@@ -213,6 +214,7 @@ main(int argc, char *argv[])
 	theme_init(&theme, &server, rc.theme_name);
 	rc.theme = &theme;
 	server.theme = &theme;
+	nel_oscura_cargar(&server);
 
 	menu_init(&server);
 
@@ -229,6 +231,7 @@ main(int argc, char *argv[])
 	session_shutdown(&server);
 
 	menu_finish(&server);
+	nel_oscura_terminar();
 	theme_finish(&theme);
 	rcxml_finish();
 	font_finish();

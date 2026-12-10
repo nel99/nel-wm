@@ -7,6 +7,7 @@
 #include "buffer.h"
 #include "ssd-internal.h"
 #include "theme.h"
+#include "nel-oscura.h"
 #include "view.h"
 #include "nel-effects.h"
 #include "nel-modos.h"
@@ -171,7 +172,7 @@ static void __attribute__((unused))
 set_shadow_geometry(struct ssd *ssd)
 {
 	struct view *view = ssd->view;
-	struct theme *theme = view->server->theme;
+	struct theme *theme = nel_tema_de(view);
 	int titlebar_height = ssd->titlebar.height;
 	int width = view->current.width;
 	int height = view_effective_height(view, false) + titlebar_height;
@@ -259,7 +260,7 @@ nel_shadow_params(struct theme *theme, int active, int level,
 static void
 nel_shadow_create(struct ssd *ssd)
 {
-	struct theme *theme = ssd->view->server->theme;
+	struct theme *theme = nel_tema_de(ssd->view);
 	int level = nel_shadow_level();
 	struct ssd_sub_tree *subtree;
 
@@ -283,7 +284,7 @@ static void
 nel_shadow_geometry(struct ssd *ssd)
 {
 	struct view *view = ssd->view;
-	struct theme *theme = view->server->theme;
+	struct theme *theme = nel_tema_de(view);
 	int level = nel_shadow_level();
 	int titlebar_height = ssd->titlebar.height;
 	int width = view->current.width;
@@ -328,7 +329,7 @@ ssd_shadow_create(struct ssd *ssd)
 		return;
 	}
 
-	struct theme *theme = ssd->view->server->theme;
+	struct theme *theme = nel_tema_de(ssd->view);
 	struct wlr_buffer *corner_top_buffer;
 	struct wlr_buffer *corner_bottom_buffer;
 	struct wlr_buffer *edge_buffer;

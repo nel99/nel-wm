@@ -28,6 +28,7 @@
 #include "labwc.h"
 #include "nel-anim.h"
 #include "nel-areas.h"
+#include "nel-oscura.h"
 #include "nel-capsulas.h"
 #include "input/keyboard.h"
 #include "nel-barra.h"
@@ -282,6 +283,10 @@ orden(struct server *server, const char *s)
 	}
 	if (!strncmp(s, "escala ", 7)) {
 		nel_escala_orden(s + 7);
+		return;
+	}
+	if (!strncmp(s, "tema-ventana ", 13)) {
+		nel_oscura_orden(server, s + 13);
 		return;
 	}
 	if (!strncmp(s, "capsula ", 8)) {

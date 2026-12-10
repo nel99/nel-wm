@@ -308,6 +308,7 @@ struct view {
 	struct wlr_box nel_caja_layout;
 	/* Nel WM: stable id for Nel Cápsulas (src/nel-capsulas.c; 0 = not given yet) */
 	uint32_t nel_id;
+	int nel_tema;		/* Nel WM: 0 = system theme, 1 = light, 2 = dark (nel-oscura.c) */
 };
 
 struct view_query {
