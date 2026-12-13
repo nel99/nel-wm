@@ -116,6 +116,8 @@ struct rcxml {
 	bool nel_scale_dclick_max;	/* doble clic: false = tamaño inicial, true = 100 % */
 	bool nel_scale_remember;	/* recordar el tamaño por app (~/.config/nel/wm/tamanos.json) */
 	bool nel_scale_super_pill;	/* pastilla flotante al mantener Super */
+	int nel_open_height;		/* <nel><open height>: alto al abrir, % del área útil (0 = el que pida la app) */
+	float nel_open_ratio;		/* <nel><open ratio>: ancho = alto × esto */
 	struct font font_activewindow;
 	struct font font_inactivewindow;
 	struct font font_menuheader;

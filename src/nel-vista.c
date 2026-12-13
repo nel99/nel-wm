@@ -44,7 +44,7 @@
 #include "common/scaled-icon-buffer.h"
 
 #define MAX_AREAS 9
-#define DURACION_MS 200
+#define DURACION_MS 260	/* 13-12: 200 → 260 */
 
 struct mini {
 	struct view *view;

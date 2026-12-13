@@ -164,10 +164,12 @@ handle_commit(struct wl_listener *listener, void *data)
 					toplevel->current.max_width, toplevel->current.max_height,
 					&nw, &nh)) {
 			wlr_xdg_toplevel_set_size(toplevel, nw, nh);
+			view->nel_escala.dado = true;
 		}
 		/* Nel WM: a capsule is reopening this app: its saved size, from the first frame */
 		if (!toplevel->parent && nel_capsulas_tamano(toplevel->app_id, &nw, &nh)) {
 			wlr_xdg_toplevel_set_size(toplevel, nw, nh);
+			view->nel_escala.dado = true;
 		}
 		return;
 	}
@@ -662,6 +664,11 @@ set_initial_position(struct view *view)
 		view_center(view, &parent->pending);
 		return;
 	}
+
+	/* Nel WM (13-12): si la app se abre más grande que la forma Nel, se encoge a ella (las pequeñas, igual) */
+	struct wlr_xdg_toplevel *nel_tl = xdg_toplevel_from_view(view);
+	nel_escala_encoger_al_abrir(view, nel_tl->current.max_width, nel_tl->current.max_height);
+	view_constrain_size_to_that_of_usable_area(view);
 
 	/* All other views are placed according to a configured strategy */
 	view_place_by_policy(view, /* allow_cursor */ true, rc.placement_policy);

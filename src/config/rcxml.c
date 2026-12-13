@@ -1147,6 +1147,15 @@ entry(xmlNode *node, char *nodename, char *content, struct parser_state *state)
 		}
 	} else if (!strcasecmp(nodename, "remember.scale.nel")) {
 		set_bool(content, &rc.nel_scale_remember);
+	} else if (!strcasecmp(nodename, "height.open.nel")) {
+		rc.nel_open_height = MAX(0, MIN(atoi(content), 95));
+	} else if (!strcasecmp(nodename, "ratio.open.nel")) {
+		double r = atof(content);
+		if (r >= 1.0 && r <= 2.5) {
+			rc.nel_open_ratio = (float)r;
+		} else {
+			wlr_log(WLR_ERROR, "<nel><open ratio>: valor no válido «%s» (1.0–2.5)", content);
+		}
 	} else if (!strcasecmp(nodename, "superPill.scale.nel")) {
 		set_bool(content, &rc.nel_scale_super_pill);
 	} else if (!strcasecmp(nodename, "bars.blur.nel")) {
@@ -1524,6 +1533,8 @@ rcxml_init(void)
 	rc.nel_scale_dclick_max = false;
 	rc.nel_scale_remember = true;
 	rc.nel_scale_super_pill = true;
+	rc.nel_open_height = 64;	/* Manuel 13-12: más pequeñas y menos alargadas al abrir, sin ser cuadradas */
+	rc.nel_open_ratio = 1.4f;
 
 	rc.gap = 0;
 	rc.adaptive_sync = LAB_ADAPTIVE_SYNC_DISABLED;

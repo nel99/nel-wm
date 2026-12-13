@@ -91,6 +91,10 @@ struct anim {
 	/* captura diferida (abrir ventana o panel): se cancela si la animación termina antes */
 	struct wl_event_source *idle;
 	bool reutilizable;		/* nel_copia_*: copias de los modos, la vista, la barra, el fundido */
+	/* maximizar: copia del contenido NUEVO (ya dibujado a su tamaño), debajo de la vieja, que se funde */
+	struct anim *nuevo;
+	int64_t t_nuevo;
+	int64_t espera0;	/* abrir: esperando a que la app dibuje el tamaño que le dio Nel WM al mapearla */
 };
 
 static struct server *g_server;
@@ -124,9 +128,10 @@ ahora_ms(void)
 }
 
 /*
- * Curva de los cambios de sitio y tamaño (maximizar, minimizar, restaurar, mover, modos): cubic-bezier(0.4, 0,
- * 0.2, 1). La ease-out cúbica arranca a 3× la velocidad media: en recorridos largos el primer fotograma daba un
- * salto (Manuel 09-12: «transiciones más suaves y limpias»).
+ * Curva de los cambios de sitio y tamaño (maximizar, minimizar, restaurar, mover, modos): cubic-bezier(0.45, 0,
+ * 0.15, 1). La ease-out cúbica arranca a 3× la velocidad media: en recorridos largos el primer fotograma daba un
+ * salto (Manuel 09-12: «transiciones más suaves y limpias»). 13-12 («más lentas, suaves y limpias»): arranque
+ * más tranquilo (0.4 → 0.45) y llegada más larga (0.2 → 0.15).
  */
 float
 nel_curva_estandar(float x)
@@ -137,7 +142,7 @@ nel_curva_estandar(float x)
 	if (x >= 1.0f) {
 		return 1.0f;
 	}
-	const float x1 = 0.4f, x2 = 0.2f;
+	const float x1 = 0.45f, x2 = 0.15f;
 	float t = x;
 	for (int i = 0; i < 8; i++) {		/* Newton: el t de la curva cuya x es «x» */
 		float u = 1.0f - t;
@@ -176,6 +181,32 @@ mezcla(int a, int b, float p)
 }
 
 /* ---------- instantáneas ---------- */
+
+static float
+suave(float x, float a, float b)
+{
+	float t = (x - a) / (b - a);
+	t = t < 0.0f ? 0.0f : t > 1.0f ? 1.0f : t;
+	return t * t * (3.0f - 2.0f * t);
+}
+
+/*
+ * Opacidad de las ventanas que viajan al dock y vuelven (13-12, «más limpio»): al minimizar sigue opaca el primer
+ * tercio y se desvanece al acercarse al dock (antes se transparentaba desde el principio y se veía un fantasma
+ * cruzando la pantalla); al restaurar ya es opaca a mitad de camino.
+ */
+static float
+alfa_avance(struct anim *a, float p)
+{
+	switch (a->tipo) {
+	case MINIMIZAR:
+		return suave(p, 0.30f, 1.0f);
+	case RESTAURAR:
+		return suave(p, 0.0f, 0.55f);
+	default:
+		return p;
+	}
+}
 
 static bool
 nunca_acepta_input(struct wlr_scene_buffer *b, double *sx, double *sy)
@@ -358,7 +389,7 @@ aplicar(struct anim *a, float p)
 		.width = mezcla(a->desde.width, a->hacia.width, p),
 		.height = mezcla(a->desde.height, a->hacia.height, p),
 	};
-	float alfa = a->a_desde + (a->a_hacia - a->a_desde) * p;
+	float alfa = a->a_desde + (a->a_hacia - a->a_desde) * alfa_avance(a, p);
 	/*
 	 * Ventana desvaneciéndose (abrir, cerrar, minimizar, restaurar), sin desenfoque: el blur «light» enseña el
 	 * FONDO de pantalla desenfocado, no las ventanas de debajo, y se veía un cristal beis tapándolas. Las copias
@@ -450,6 +481,10 @@ handle_oculto_destroy(struct wl_listener *listener, void *data)
 static void
 terminar(struct anim *a)
 {
+	if (a->nuevo) {
+		terminar(a->nuevo);
+		a->nuevo = NULL;
+	}
 	aplicar(a, 1.0f);
 	if (a->tipo == AREA) {
 		wlr_scene_node_set_enabled(&a->area_sale->node, false);
@@ -502,6 +537,11 @@ curva(struct anim *a, float lineal)
 }
 
 #define ESPERA_MS 250	/* lo más que la copia espera a que la app dibuje su tamaño nuevo */
+#define CRUCE_MS 180
+#define ESPERA_ABRIR_MS 300
+static void idle_abrir(void *data);	/* maximizar: lo viejo se funde sobre lo nuevo en cuanto la app lo ha dibujado */
+static void maxi_nuevo(struct anim *a, int64_t t);
+static void maxi_aplicar(struct anim *a, int64_t t, float p);
 #define FUNDIDO_MS 100	/* la copia (contenido viejo estirado) se desvanece sobre la real ya dibujada */
 
 /*
@@ -543,15 +583,28 @@ tick(void *data)
 	struct anim *a, *tmp;
 	wl_list_for_each_safe(a, tmp, &anims, link) {
 		if (a->t0 == 0) {
+			if (a->espera0 && !a->idle) {
+				idle_abrir(a);	/* esperando el tamaño Nel: ¿ya lo ha dibujado? */
+			}
 			continue;	/* aún esperando su primera imagen */
 		}
 		float lineal = (float)(t - a->t0) / (float)a->dur_ms;
-		if (lineal >= 1.0f && a->tipo == MAXIMIZAR) {
+		if (lineal >= 1.0f && a->tipo == MAXIMIZAR && a->nuevo) {
+			/* lo nuevo ya está debajo, en su sitio: termina cuando lo viejo acaba de fundirse */
+			if (t - a->t_nuevo >= CRUCE_MS) {
+				terminar(a);
+			} else {
+				maxi_aplicar(a, t, 1.0f);
+			}
+		} else if (lineal >= 1.0f && a->tipo == MAXIMIZAR) {
 			if (aterrizar(a, t)) {
 				terminar(a);
 			}
 		} else if (lineal >= 1.0f) {
 			terminar(a);
+		} else if (a->tipo == MAXIMIZAR) {
+			maxi_nuevo(a, t);
+			maxi_aplicar(a, t, curva(a, lineal));
 		} else {
 			aplicar(a, curva(a, lineal));
 		}
@@ -574,8 +627,13 @@ nel_anim_fotograma(void)
 			continue;
 		}
 		float lineal = (float)(t - a->t0) / (float)a->dur_ms;
-		if (lineal < 1.0f) {
+		if (lineal < 1.0f && a->tipo == MAXIMIZAR) {
+			maxi_nuevo(a, t);
+			maxi_aplicar(a, t, curva(a, lineal));
+		} else if (lineal < 1.0f) {
 			aplicar(a, curva(a, lineal));
+		} else if (a->tipo == MAXIMIZAR && a->nuevo) {
+			maxi_aplicar(a, t, 1.0f);
 		} else if (a->tipo == MAXIMIZAR && a->t_fin) {
 			aterrizar(a, t);	/* el fundido final, también a la hora de cada fotograma */
 		}
@@ -685,6 +743,50 @@ cortar_view(struct view *view)
 	}
 }
 
+/*
+ * Maximizar/restaurar/encajar más limpio (13-12): en cuanto la app ha dibujado su tamaño nuevo (normalmente en
+ * 1–3 fotogramas), se copia ESE contenido y viaja debajo de la copia vieja, que se funde en CRUCE_MS. Antes la
+ * copia vieja viajaba estirada todo el recorrido y al final cambiaba al contenido nuevo (se veía el texto
+ * deformado y un salto al aterrizar).
+ */
+static void
+maxi_nuevo(struct anim *a, int64_t t)
+{
+	struct view *v = a->view;
+	if (a->nuevo || !v || !a->oculto || !v->mapped || v->minimized || !a->copia
+			|| v->pending_configure_serial || !wlr_box_equal(&v->current, &v->pending)
+			|| t - a->t0 < 16) {
+		return;
+	}
+	struct anim *n = nueva(MAXIMIZAR);
+	wl_list_remove(&n->link);		/* la lleva la animación de la vieja, no el ciclo general */
+	wl_list_init(&n->link);
+	crear_copia(n, &v->scene_tree->node);
+	if (n->elementos.size == 0) {
+		terminar(n);
+		return;
+	}
+	wlr_scene_node_place_above(&a->copia->node, &n->copia->node);	/* la vieja, encima */
+	n->base = nel_anim_caja_visible(v, v->current);
+	n->desde = a->desde;
+	n->hacia = a->hacia;
+	n->a_desde = n->a_hacia = 1.0f;
+	a->nuevo = n;
+	a->t_nuevo = t;
+}
+
+static void
+maxi_aplicar(struct anim *a, int64_t t, float p)
+{
+	if (a->nuevo) {
+		float f = (float)(t - a->t_nuevo) / CRUCE_MS;
+		f = f < 0.0f ? 0.0f : f > 1.0f ? 1.0f : f;
+		a->a_desde = a->a_hacia = 1.0f - suave(f, 0.0f, 1.0f);
+		aplicar(a->nuevo, p);
+	}
+	aplicar(a, p);
+}
+
 /* ---------- ventanas ---------- */
 
 struct wlr_box
@@ -755,6 +857,20 @@ idle_abrir(void *data)
 		return;
 	}
 	struct view *view = a->view;
+	/*
+	 * Nel WM la encogió al mapearla (forma Nel, 13-12): su primera imagen aún es la grande. Se espera (oculta) a
+	 * que dibuje la buena, como mucho ESPERA_ABRIR_MS: así aparece ya con su tamaño, sin salto.
+	 */
+	if (view->pending_configure_serial) {
+		int64_t t = ahora_ms();
+		if (!a->espera0) {
+			a->espera0 = t;
+		}
+		if (t - a->espera0 < ESPERA_ABRIR_MS) {
+			wl_event_source_timer_update(temporizador, 8);
+			return;		/* tick() vuelve a llamar */
+		}
+	}
 	crear_copia(a, &view->scene_tree->node);
 	if (a->elementos.size == 0) {
 		terminar(a);	/* sin contenido todavía: se muestra tal cual */
@@ -792,7 +908,7 @@ nel_anim_view_map(struct view *view)
 	struct anim *a = nueva(nel_anim_pista == NEL_PISTA_RESTAURAR ? RESTAURAR : ABRIR);
 	a->view = view;
 	/* restore travels from the dock: a bit longer (same curve) */
-	a->dur_ms = duracion(a->tipo == RESTAURAR ? 320 : 200);
+	a->dur_ms = duracion(a->tipo == RESTAURAR ? 440 : 260);	/* 13-12: más lentas (320/200) */
 	ocultar(a, &view->scene_tree->node);
 	/* la primera imagen llega en el mismo commit: capturar cuando termine de procesarse */
 	a->idle = wl_event_loop_add_idle(g_server->wl_event_loop, idle_abrir, a);
@@ -905,7 +1021,7 @@ nel_anim_view_unmap(struct view *view)
 	}
 	/* ligada a la ventana: si vuelve a abrirse/restaurarse, esta copia se corta en seco */
 	a->view = view;
-	a->dur_ms = duracion(minimizar ? 320 : 200);	/* minimize travels to the dock */
+	a->dur_ms = duracion(minimizar ? 440 : 220);	/* minimize travels to the dock; 13-12: 320/200 → 440/220 */
 	if (a->elementos.size == 0 || (!minimizar && !tiene_contenido(a, caja))) {
 		/* sin el contenido (la app ya lo soltó) solo quedaba la barra de título desvaneciéndose: mejor nada */
 		terminar(a);
@@ -936,7 +1052,7 @@ nel_anim_view_maximize(struct view *view, struct wlr_box antes)
 	}
 	struct anim *a = nueva(MAXIMIZAR);
 	a->view = view;
-	a->dur_ms = duracion(300);
+	a->dur_ms = duracion(440);	/* 13-12: «más lento y suave» (300) */
 	crear_copia(a, &view->scene_tree->node);
 	if (a->elementos.size == 0) {
 		terminar(a);
@@ -1129,7 +1245,7 @@ nel_anim_workspace(struct server *server, struct workspace *desde, struct worksp
 	wlr_output_effective_resolution(out->wlr_output, &ancho, &alto);
 	int dir = indice(server, hacia) > indice(server, desde) ? 1 : -1;
 	a = nueva(AREA);
-	a->dur_ms = duracion(200);
+	a->dur_ms = duracion(300);	/* 13-12: 200 → 300 */
 	a->area_sale = desde->tree;
 	a->area_entra = hacia->tree;
 	a->dx = dir * ancho;
