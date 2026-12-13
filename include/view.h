@@ -297,6 +297,7 @@ struct view {
 		double pct;		/* el último porcentaje pedido */
 		int ancho, alto;	/* el tamaño pedido (la app puede ajustarlo un poco, p. ej. a su rejilla) */
 		int inicial_w, inicial_h;	/* tamaño (contenido) con el que se abrió: doble clic en la pastilla */
+		bool dado;		/* se abrió con un tamaño dado (recordado o de cápsula): no se encoge */
 	} nel_escala;
 	/*
 	 * Nel WM: where the taskbar (waybar wlr/taskbar) draws this window's button, in layout coordinates,

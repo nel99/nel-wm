@@ -48,6 +48,15 @@ void nel_escala_primer_mapeo(struct view *view);
 bool nel_escala_recordado(struct view *view, const char *app_id, int min_w, int min_h,
 	int max_w, int max_h, int *w, int *h);
 
+/*
+ * Tamaño Nel al abrir (contenido) cuando la app no tiene uno recordado: <nel><open height ratio> (alto = % del
+ * área útil con la barra de título, ancho = alto × ratio), nunca bajo su mínimo ni sobre su máximo; false si no
+ * procede (desactivado, diálogo, tamaño fijo)
+ */
+bool nel_escala_tamano_abrir(struct view *view, int min_w, int min_h, int max_w, int max_h, int *w, int *h);
+/* Al mapear por primera vez (ventanas sin padre): encoger a la forma Nel si la app pidió más; nunca agrandar */
+void nel_escala_encoger_al_abrir(struct view *view, int max_w, int max_h);
+
 /* Cancelar todo lo visible (arrastre, guías, pastilla flotante): p. ej. al bloquear la pantalla */
 void nel_escala_cancelar(void);
 

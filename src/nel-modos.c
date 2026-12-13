@@ -37,7 +37,7 @@
 #include "workspaces.h"
 
 #define ESPERA_MS 250	/* lo más que una copia espera al final a que la app dibuje su tamaño nuevo */
-#define DUR_MS 320	/* revision-errores: 480 → 320 (200–350 ms everywhere) */
+#define DUR_MS 400	/* revision-errores: 480 → 320; 13-12 (Manuel: «más lentas y suaves»): 400 */
 #define ALFA_ATENUAR 0.45f
 #define MARGEN 16
 /*
@@ -788,7 +788,8 @@ colocar_atenuar(struct view **vs, int n, struct wlr_box z, struct wlr_box pant)
 	int detras = n - 1 < ESCALERA_MAX ? n - 1 : ESCALERA_MAX;
 	int hueco = detras * P;
 	struct wlr_box zona = { z.x + hueco, z.y, z.width - hueco, z.height - hueco };
-	int w = (int)(z.width * 0.80f), h = (int)(z.height * 0.86f);
+	/* Manuel 13-12: la forma Nel de abrir (<nel><open ratio>), algo más grande: menos alargada que el 80 × 86 % */
+	int h = (int)(z.height * 0.70f), w = (int)(h * rc.nel_open_ratio);
 	w = w < zona.width ? w : zona.width;
 	h = h < zona.height ? h : zona.height;
 	real_a(vs[0], (struct wlr_box){ zona.x + (zona.width - w) / 2, zona.y + (zona.height - h) / 2, w, h }, true);
@@ -1080,7 +1081,10 @@ colocar(void *data)
 		arriba = arriba > 34 + (int)(z.height * 0.14f) ? arriba : 34 + (int)(z.height * 0.14f);
 		int alto = (int)(z.height * 0.72f);
 		alto = alto < z.height - arriba ? alto : z.height - arriba;
-		struct wlr_box zona = { z.x + (int)(z.width * 0.15f), z.y + arriba, (int)(z.width * 0.7f), alto };
+		/* Manuel 13-12: con la forma Nel de abrir (alto × <nel><open ratio>), como mucho el 70 % del ancho */
+		int ancho = (int)(alto * rc.nel_open_ratio);
+		ancho = ancho < (int)(z.width * 0.7f) ? ancho : (int)(z.width * 0.7f);
+		struct wlr_box zona = { z.x + (z.width - ancho) / 2, z.y + arriba, ancho, alto };
 		real_a(vs[0], zona, true);	/* Manuel 09-12: grande, para que las de detrás también lo sean */
 		struct wlr_box pant = out ? output_usable_area_in_layout_coords(out) : z;
 		struct wlr_box cajas[5];

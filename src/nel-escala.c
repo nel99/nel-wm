@@ -855,6 +855,64 @@ nel_escala_recordado(struct view *view, const char *app_id, int min_w, int min_h
 	return true;
 }
 
+bool
+nel_escala_tamano_abrir(struct view *view, int min_w, int min_h, int max_w, int max_h, int *w, int *h)
+{
+	if (rc.nel_open_height <= 0 || !view->output || !output_is_usable(view->output)) {
+		return false;
+	}
+	if (min_w && min_h && (min_w == max_w || min_h == max_h)) {
+		return false;		/* tamaño fijo */
+	}
+	struct wlr_box caja = caja_util(output_usable_area_in_layout_coords(view->output));
+	int deco_w = 0, deco_h = 0;
+	if (rc.theme) {
+		deco_w = 2 * rc.theme->border_width;
+		deco_h = rc.theme->titlebar_height + 2 * rc.theme->border_width;
+	}
+	/* la caja visible (con la barra de título) tiene esa forma; el contenido es lo de dentro */
+	int vh = caja.height * rc.nel_open_height / 100;
+	int vw = (int)(vh * rc.nel_open_ratio);
+	if (vw > caja.width * 9 / 10) {		/* pantallas verticales o estrechas: cabe a lo ancho */
+		vw = caja.width * 9 / 10;
+	}
+	int cw = vw - deco_w, ch = vh - deco_h;
+	cw = cw < min_w ? min_w : cw;
+	ch = ch < min_h ? min_h : ch;
+	cw = max_w > 0 && cw > max_w ? max_w : cw;
+	ch = max_h > 0 && ch > max_h ? max_h : ch;
+	if (cw < 50 || ch < 50) {
+		return false;
+	}
+	*w = cw;
+	*h = ch;
+	wlr_log(WLR_DEBUG, "nel-escala: %s se abre con el tamaño Nel %dx%d",
+		view_get_string_prop(view, "app_id"), cw, ch);
+	return true;
+}
+
+void
+nel_escala_encoger_al_abrir(struct view *view, int max_w, int max_h)
+{
+	if (view->nel_escala.dado || view->maximized != VIEW_AXIS_NONE || view->fullscreen
+			|| wlr_box_empty(&view->pending)) {
+		return;
+	}
+	struct view_size_hints hi = view_get_size_hints(view);
+	int cw, ch;
+	if (!nel_escala_tamano_abrir(view, hi.min_width, hi.min_height, max_w, max_h, &cw, &ch)) {
+		return;
+	}
+	int w = view->pending.width < cw ? view->pending.width : cw;
+	int h = view->pending.height < ch ? view->pending.height : ch;
+	if (w == view->pending.width && h == view->pending.height) {
+		return;		/* ya cabe: se queda con el suyo */
+	}
+	wlr_log(WLR_DEBUG, "nel-escala: %s pedía %dx%d → %dx%d al abrir", view_get_string_prop(view, "app_id"),
+		view->pending.width, view->pending.height, w, h);
+	view_move_resize(view, (struct wlr_box){ view->pending.x, view->pending.y, w, h });
+}
+
 /* ---------------------------------------------------------------- pastilla flotante (mantener Super) */
 #define NEL_ESCALA_SUPER_MS 350
 
