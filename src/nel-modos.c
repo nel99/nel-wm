@@ -789,7 +789,7 @@ colocar_atenuar(struct view **vs, int n, struct wlr_box z, struct wlr_box pant)
 	int hueco = detras * P;
 	struct wlr_box zona = { z.x + hueco, z.y, z.width - hueco, z.height - hueco };
 	/* Manuel 13-12: la forma Nel de abrir (<nel><open ratio>), algo más grande: menos alargada que el 80 × 86 % */
-	int h = (int)(z.height * 0.70f), w = (int)(h * rc.nel_open_ratio);
+	int h = (int)(z.height * 0.78f), w = (int)(h * rc.nel_open_ratio);
 	w = w < zona.width ? w : zona.width;
 	h = h < zona.height ? h : zona.height;
 	real_a(vs[0], (struct wlr_box){ zona.x + (zona.width - w) / 2, zona.y + (zona.height - h) / 2, w, h }, true);
