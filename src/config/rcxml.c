@@ -1533,8 +1533,8 @@ rcxml_init(void)
 	rc.nel_scale_dclick_max = false;
 	rc.nel_scale_remember = true;
 	rc.nel_scale_super_pill = true;
-	rc.nel_open_height = 64;	/* Manuel 13-12: más pequeñas y menos alargadas al abrir, sin ser cuadradas */
-	rc.nel_open_ratio = 1.4f;
+	rc.nel_open_height = 69;	/* Manuel 13-12: más pequeñas y menos alargadas; 14-12: «un poco más altas y más anchas» (64 × 1,4) */
+	rc.nel_open_ratio = 1.45f;
 
 	rc.gap = 0;
 	rc.adaptive_sync = LAB_ADAPTIVE_SYNC_DISABLED;
