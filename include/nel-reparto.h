@@ -1,0 +1,34 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
+/* Nel WM: «Dividir pantalla» (2, 3 o 4 ventanas repartidas con líneas arrastrables), nel-reparto.c */
+#ifndef NEL_REPARTO_H
+#define NEL_REPARTO_H
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+
+struct server;
+struct view;
+struct workspace;
+
+void nel_reparto_init(struct server *server);
+/* Orden de la FIFO (lo que va detrás de «dividir»): "" = ciclo del botón, "2h" "2v" "3h" "3v" "4",
+ * "deshacer", "girar" */
+void nel_reparto_orden(struct server *server, const char *args);
+/* Algo cambió (ventanas, maximizar, área, salidas…): revisar los repartos (agrupado en un idle) */
+void nel_reparto_cambio(struct server *server);
+/* view_move_to_front(): las repartidas se quedan debajo de las flotantes y las asas encima de ellas */
+void nel_reparto_subida(struct view *view);
+/* Entrada: asas (devuelven true si se quedan el evento) */
+bool nel_reparto_movimiento(struct server *server);
+bool nel_reparto_boton(struct server *server, uint32_t boton, bool pulsado, uint32_t msec);
+/* interactive_finish(): la ventana repartida que el usuario arrastra o redimensiona sale del reparto */
+void nel_reparto_arrastrada(struct view *view);
+void nel_reparto_view_destroy(struct view *view);
+/* ¿Hay reparto en ese escritorio? (los modos lo respetan) */
+bool nel_reparto_activo(struct workspace *ws);
+/* Orden «reparar»: deshace todos los repartos */
+void nel_reparto_reparar(void);
+/* JSON de áreas: el bloque «"division": {…}» del escritorio actual (con la coma delante) */
+void nel_reparto_json(FILE *f);
+
+#endif
