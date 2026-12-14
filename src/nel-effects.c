@@ -120,6 +120,7 @@ nel_view_update_corners(struct view *view)
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <wlr/types/wlr_damage_ring.h>
 #include <wlr/types/wlr_layer_shell_v1.h>
 #include <wlr/types/wlr_output_layout.h>
 #include <wlr/types/wlr_xdg_shell.h>
@@ -190,6 +191,11 @@ blur_buffer(struct wlr_scene_buffer *buffer, int sx, int sy, void *data)
 			&& !strcmp(ls->namespace, "waybar")) {
 		modo = 1;
 	}
+	/* «Hoy» (nel-hoy): su velo siempre con blur completo, aunque el resto esté sin blur (decisión de Manuel,
+	 * 14-12); con la GPU muy ocupada, ligero; con la batería baja, nada (como todo lo demás) */
+	if (ls && quiere && !por_bateria && ls->namespace && !strcmp(ls->namespace, "nel-hoy")) {
+		modo = por_gpu ? 1 : 2;
+	}
 	bool activo = quiere && modo > 0;
 	wlr_scene_buffer_set_backdrop_blur(buffer, activo);
 	if (activo) {
@@ -250,6 +256,15 @@ nel_blur_output_arrange(struct output *output)
 	wlr_scene_optimized_blur_set_size(output->nel_blur, box.width, box.height);
 }
 
+static void
+blur_completo(struct wlr_scene_buffer *buffer, int sx, int sy, void *data)
+{
+	(void)sx; (void)sy;
+	if (buffer->backdrop_blur && !buffer->backdrop_blur_optimized) {
+		*(bool *)data = true;
+	}
+}
+
 void
 nel_blur_layer_commit(struct output *output, struct wlr_scene_layer_surface_v1 *layer)
 {
@@ -264,6 +279,19 @@ nel_blur_layer_commit(struct output *output, struct wlr_scene_layer_surface_v1 *
 		return;
 	}
 	wlr_scene_node_for_each_buffer(&layer->tree->node, blur_buffer, NULL);
+
+	/* «Hoy»: el blur completo con daño parcial deja costuras (SceneFX solo lo recalcula en la zona dañada); mientras
+	 * algo se mueve en «Hoy» (entrada, puntero encima, fichas temblando en Editar) se repinta la salida entera.
+	 * Con el blur ligero (caché) no hace falta. */
+	if (ls->namespace && !strcmp(ls->namespace, "nel-hoy") && output->scene_output
+			&& pixman_region32_not_empty(&ls->surface->buffer_damage)) {
+		bool completo = false;
+		wlr_scene_node_for_each_buffer(&layer->tree->node, blur_completo, &completo);
+		if (completo) {
+			wlr_damage_ring_add_whole(&output->scene_output->damage_ring);
+			wlr_output_schedule_frame(output->wlr_output);
+		}
+	}
 }
 
 static void

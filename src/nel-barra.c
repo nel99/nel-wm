@@ -169,7 +169,7 @@ mover_barra(struct output *output, int desplaz)
  * The isla (namespace «nel-isla») and the top bar (waybar) share the top layer, where the surface mapped
  * last is drawn on top. At login waybar sometimes finished after the isla and covered it completely
  * (the process was alive but invisible until it was started again from Ajustes). Keep the isla just
- * above the highest waybar of its layer; other Nel panels above it (areas…) keep their place.
+ * above the highest waybar (or «Hoy») of its layer; other Nel panels above it (areas…) keep their place.
  */
 static void
 isla_sobre_barra(struct output *output)
@@ -186,7 +186,8 @@ isla_sobre_barra(struct output *output)
 			if (!strcmp(ns, "nel-isla")) {
 				isla = nodo;
 				barra_encima = false;
-			} else if (!strcmp(ns, "waybar")) {
+			} else if (!strcmp(ns, "waybar") || !strcmp(ns, "nel-hoy")) {
+				/* también «Hoy»: sus paneles se abren encima de ella */
 				barra = nodo;
 				barra_encima = isla != NULL;
 			}
@@ -212,9 +213,50 @@ nel_barra_capa_commit(struct output *output)
 	}
 }
 
+/*
+ * «Hoy» (nel-hoy) ocupa toda la pantalla, pero la barra negra de abajo (y el campo de búsqueda) se ve encima
+ * de ella (Manuel, 15-12). Las dos están en la capa superior y «Hoy» se abre después: subir la barra.
+ */
+static void
+barra_sobre_hoy(struct output *output)
+{
+	struct wlr_scene_tree *arbol = output->layer_tree[ZWLR_LAYER_SHELL_V1_LAYER_TOP];
+	struct wlr_scene_node *nodo, *hoy = NULL;
+	wl_list_for_each(nodo, &arbol->children, link) {
+		struct lab_layer_surface *sup = capa_de(nodo);
+		const char *ns = sup ? sup->scene_layer_surface->layer_surface->namespace : NULL;
+		if (ns && !strcmp(ns, "nel-hoy")) {
+			hoy = nodo;
+		}
+	}
+	if (!hoy) {
+		return;
+	}
+	struct wlr_scene_node *debajo[MAX_COPIAS];
+	int n = 0;
+	wl_list_for_each(nodo, &arbol->children, link) {      /* bottom → top: solo las que están debajo */
+		if (nodo == hoy) {
+			break;
+		}
+		struct lab_layer_surface *sup = capa_de(nodo);
+		if (sup && n < MAX_COPIAS && nel_barra_es_barra(sup->scene_layer_surface)) {
+			debajo[n++] = nodo;
+		}
+	}
+	struct wlr_scene_node *ultimo = hoy;
+	for (int i = 0; i < n; i++) {   /* en su mismo orden, justo encima de «Hoy» */
+		wlr_scene_node_place_above(debajo[i], ultimo);
+		ultimo = debajo[i];
+	}
+	if (n) {
+		wlr_log(WLR_INFO, "nel-barra: barra de abajo puesta encima de «Hoy»");
+	}
+}
+
 void
 nel_barra_tras_colocar(struct output *output)
 {
+	barra_sobre_hoy(output);
 	isla_sobre_barra(output);
 
 	nel_barra_capa_commit(output);
@@ -346,9 +388,24 @@ lanzador_abierto(struct output *output)
 				continue;
 			}
 			const char *ns = sup->scene_layer_surface->layer_surface->namespace;
-			if (ns && (!strcmp(ns, "nel-launcher") || !strcmp(ns, "nel-full"))) {
+			if (ns && (!strcmp(ns, "nel-launcher") || !strcmp(ns, "nel-full")
+					|| !strcmp(ns, "nel-hoy"))) {
 				return true;
 			}
+		}
+	}
+	return false;
+}
+
+static bool
+hoy_abierta(struct output *output)
+{
+	struct wlr_scene_node *nodo;
+	wl_list_for_each(nodo, &output->layer_tree[ZWLR_LAYER_SHELL_V1_LAYER_TOP]->children, link) {
+		struct lab_layer_surface *sup = capa_de(nodo);
+		const char *ns = sup && sup->mapped ? sup->scene_layer_surface->layer_surface->namespace : NULL;
+		if (ns && !strcmp(ns, "nel-hoy")) {
+			return true;
 		}
 	}
 	return false;
@@ -392,6 +449,9 @@ comprobar(void *data)
 
 		if (!ignora) {
 			output->nel_barra.revelada = false;
+		} else if (!output->nel_barra.revelada && hoy_abierta(output)) {
+			/* «Hoy» abierta (Super+H con una ventana maximizada): la barra de abajo sale y se queda */
+			output->nel_barra.revelada = true;
 		}
 		if (ignora != output->nel_barra.ignora_zona) {
 			/* las maximizadas crecen o encogen: animarlas desde su caja actual */
@@ -575,7 +635,9 @@ nel_barra_panel_sobre_barra(struct wlr_scene_layer_surface_v1 *layer, struct wlr
 		return false;
 	}
 	uint32_t a = ls->current.anchor;
-	if (!(a & ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM) || (a & ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP)) {
+	/* «Hoy» ocupa la pantalla pero deja ver la barra de abajo: también acaba encima de ella */
+	bool hoy = !strcmp(ls->namespace, "nel-hoy");
+	if (!hoy && (!(a & ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM) || (a & ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP))) {
 		return false;	/* solo los anclados abajo (lanzador…), no los de pantalla completa */
 	}
 	usable->height -= reserva_barra(output);
