@@ -26,6 +26,7 @@
 #include "nel-bloqueo.h"
 #include "nel-modos.h"
 #include "nel-reparto.h"
+#include "nel-tactil-prueba.h"
 #include "labwc.h"
 #include "nel-anim.h"
 #include "nel-areas.h"
@@ -292,6 +293,10 @@ orden(struct server *server, const char *s)
 	}
 	if (!strncmp(s, "tema-ventana ", 13)) {
 		nel_oscura_orden(server, s + 13);
+		return;
+	}
+	if (!strncmp(s, "toque ", 6)) {
+		nel_tactil_prueba(server, s + 6);	/* solo pruebas (NEL_WM_PRUEBAS_TACTIL=1) */
 		return;
 	}
 	if (!strncmp(s, "capsula ", 8)) {
