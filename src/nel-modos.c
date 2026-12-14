@@ -741,7 +741,8 @@ real_a(struct view *view, struct wlr_box caja, bool respetar_min)
 		struct vuelo *ya = vuelo_de(view);
 		struct wlr_box antes = ya ? ya->ahora : nel_anim_caja_visible(view, view->current);
 		view_move_resize(view, g);
-		if (visible && !mini_de(view)) {
+		/* arrastrando la línea de Mosaico, la ventana sigue al puntero (sin deslizarse) */
+		if (visible && !mini_de(view) && !nel_reparto_arrastrando_mosaico()) {
 			vuelo(view, antes, nel_anim_caja_visible(view, g));
 		}
 	}
@@ -826,16 +827,6 @@ colocar_atenuar(struct view **vs, int n, struct wlr_box z, struct wlr_box pant)
 	}
 }
 
-/* tamaño mínimo VISIBLE (con decoración) de la real */
-static void
-minimo_visible(struct view *view, int *w, int *h)
-{
-	struct border b = ssd_thickness(view);
-	struct view_size_hints sh = view_get_size_hints(view);
-	*w = (sh.min_width > 0 ? sh.min_width : 80) + b.left + b.right;
-	*h = (sh.min_height > 0 ? sh.min_height : 60) + b.top + b.bottom;
-}
-
 /*
  * Mosaico: la activa en la parte grande (real) y las demás en una columna PEGADA a ella, cada una entera en su
  * hueco (Manuel 09-12: antes las apps con tamaño mínimo grande —Firefox, Ajustes— se salían por la derecha y por
@@ -843,47 +834,35 @@ minimo_visible(struct view *view, int *w, int *h)
  * hueco se ve entera reducida (copia, pegada a la izquierda del hueco); pulsarla la hace la activa.
  */
 static void
-colocar_mosaico(struct view **vs, int n, struct wlr_box z)
+colocar_mosaico(struct view **vs, int n, struct wlr_box z, struct output *out)
 {
 	if (n == 1) {
+		nel_reparto_mosaico_fin(M.server->workspaces.current);
 		real_centrar(vs[0], z);
 		return;
 	}
-	const int hueco = 14;
-	int otros = n - 1;
-	int hh = (z.height - (otros - 1) * hueco) / otros;
-	int col = (int)(z.width * 0.34f);
-	for (int i = 1; i < n; i++) {
-		int mw, mh;
-		minimo_visible(vs[i], &mw, &mh);
-		if (mh <= hh && mw > col) {
-			col = mw;
-		}
-	}
-	col = col > z.width / 2 ? z.width / 2 : col;
-	real_a(vs[0], (struct wlr_box){ z.x, z.y, z.width - col - hueco, z.height }, true);
-	struct wlr_box act = nel_anim_caja_visible(vs[0], vs[0]->pending);
-	int x = act.x + act.width + hueco;
-	if (x + col > z.x + z.width) {
-		col = z.x + z.width - x;	/* la activa no pudo encoger tanto (su mínimo): lo que queda */
-	}
-	for (int i = 1; i < n; i++) {
-		struct wlr_box hueco_i = { x, z.y + (i - 1) * (hh + hueco), col, hh };
-		int mw, mh;
-		minimo_visible(vs[i], &mw, &mh);
-		if (mw <= hueco_i.width && mh <= hueco_i.height) {
-			real_a(vs[i], hueco_i, true);
+	/*
+	 * Los huecos, la línea arrastrable y los mínimos son los de «Dividir pantalla» (nel-reparto.c, el mismo
+	 * código): la activa grande y las demás en una columna pegada. Aquí solo se colocan: reales si caben enteras
+	 * en su hueco; si no, la copia a escala dentro del hueco (pulsarla = activa).
+	 */
+	struct wlr_box huecos[64];
+	bool cabe[64];
+	int m = nel_reparto_mosaico(M.server->workspaces.current, out, vs, n, huecos, cabe);
+	for (int i = 0; i < m; i++) {
+		if (cabe[i]) {
+			real_a(vs[i], huecos[i], true);
 			continue;		/* si era una copia, vuelve a su ventana (la marca «volver» de arriba) */
 		}
 		struct wlr_box r = nel_anim_caja_visible(vs[i], vs[i]->current);
 		float s = 0.3f;
 		if (r.width > 0 && r.height > 0) {
-			float sw = (float)hueco_i.width / r.width, sh = (float)hueco_i.height / r.height;
+			float sw = (float)huecos[i].width / r.width, sh = (float)huecos[i].height / r.height;
 			s = sw < sh ? sw : sh;
 			s = s > 1.0f ? 1.0f : s;
 		}
-		struct wlr_box c = caja_escala(vs[i], hueco_i.x, 0, s);
-		c.y = hueco_i.y + (hueco_i.height - c.height) / 2;
+		struct wlr_box c = caja_escala(vs[i], huecos[i].x, 0, s);
+		c.y = huecos[i].y + (huecos[i].height - c.height) / 2;
 		mini_poner(vs[i], c, 1.0f, i);
 	}
 }
@@ -974,12 +953,26 @@ colocar(void *data)
 			break;
 		}
 	}
-	if (!activa_dentro && n) {
+	/*
+	 * «Dividir pantalla»: trabajando en una repartida (el modo se pausa en ellas), las flotantes del modo no son la
+	 * activa: se quedan donde están y, en Atenuar, tenues como las demás de detrás
+	 */
+	bool en_reparto = server->active_view && server->active_view->workspace == ws
+		&& server->active_view->nel_div.en;
+	if (en_reparto) {
+		activa = server->active_view;
+	} else if (!activa_dentro && n) {
 		activa = vs[0];
 	}
 	/* «Dividir pantalla» activo en esta área: Mosaico se suspende (las nuevas flotan) */
 	if (es("mosaico") && nel_reparto_activo(ws)) {
 		n = 0;
+	}
+	/* el reparto de Mosaico (huecos y línea), solo mientras Mosaico coloca algo en esta área */
+	if (!es("mosaico")) {
+		nel_reparto_mosaico_fin(NULL);
+	} else if (n < 2) {
+		nel_reparto_mosaico_fin(ws);
 	}
 
 	/* zona útil (sin barras) de la salida de la activa */
@@ -1004,7 +997,7 @@ colocar(void *data)
 			if (v->workspace != ws || !v->mapped || v->minimized || v == activa
 					|| v == server->active_view || view_is_always_on_top(v)
 					|| view_contains_window_type(v, NET_WM_WINDOW_TYPE_DIALOG)
-					|| !fuera_de_modo(v) || v->nel_div.en) {
+					|| (!fuera_de_modo(v) && !en_reparto) || v->nel_div.en) {
 				continue;		/* las del modo van como copias en la escalera */
 			}
 			a = alfa_de(v, true);
@@ -1016,10 +1009,13 @@ colocar(void *data)
 		}
 	}
 
+	if (en_reparto) {
+		n = 0;			/* nada que colocar: ya están tenues (Atenuar) o tal cual */
+	}
 	if (n && es("atenuar")) {
 		colocar_atenuar(vs, n, z, out ? output_usable_area_in_layout_coords(out) : z);
 	} else if (n && es("mosaico")) {
-		colocar_mosaico(vs, n, z);
+		colocar_mosaico(vs, n, z, out);
 	} else if (n && es("escenario")) {
 		/*
 		 * Side column sized by how many windows it holds (Manuel, 05-12): 1–2 → up to 480 px wide and

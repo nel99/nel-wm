@@ -2,6 +2,9 @@
 /* Nel WM: «Dividir pantalla» (2, 3 o 4 ventanas repartidas con líneas arrastrables), nel-reparto.c */
 #ifndef NEL_REPARTO_H
 #define NEL_REPARTO_H
+
+struct output;
+struct wlr_box;
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -32,5 +35,11 @@ bool nel_reparto_activo(struct workspace *ws);
 void nel_reparto_reparar(void);
 /* JSON de áreas: el bloque «"division": {…}» del escritorio actual (con la coma delante) */
 void nel_reparto_json(FILE *f);
+
+/* Mosaico usa el mismo reparto (huecos, línea arrastrable, mínimos); ver nel-reparto.c */
+int nel_reparto_mosaico(struct workspace *ws, struct output *out, struct view **vs, int n,
+	struct wlr_box *huecos, bool *cabe);
+void nel_reparto_mosaico_fin(struct workspace *ws);
+bool nel_reparto_arrastrando_mosaico(void);
 
 #endif

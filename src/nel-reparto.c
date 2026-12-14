@@ -46,14 +46,17 @@
 #define CRECE_MS 260
 #define DOBLE_MS 400
 #define MAX_DIV 32
+#define MAX_HUECOS 16		/* Mosaico: la grande + una columna de hasta 15 */
+#define RX_MOSAICO 0.66f	/* Mosaico: la grande, 66 % del ancho (como siempre) */
 
 struct division {
 	struct workspace *ws;
 	struct output *out;
-	int n;				/* 0 = sin dividir */
+	int n;				/* 0 = sin dividir (en Mosaico, cuántos huecos) */
+	bool mosaico;			/* el reparto del modo Mosaico: la grande + una columna (lo coloca nel-modos) */
 	bool vert;			/* 2 o 3: la principal es horizontal (una arriba y otra abajo) */
 	float rx, ry;			/* proporciones de la línea principal y de la segunda */
-	struct view *v[4];		/* ventana de cada hueco (NULL = se cerró) */
+	struct view *v[MAX_HUECOS];	/* ventana de cada hueco (NULL = se cerró) */
 	struct wlr_scene_tree *arbol;	/* asas, justo encima de las repartidas */
 	struct wlr_scene_rect *asa[2];	/* 0 = principal, 1 = segunda (3 y 4) */
 	struct wlr_scene_rect *punto_borde, *punto;	/* 4: punto central */
@@ -71,7 +74,7 @@ struct linea {
 static struct {
 	struct server *server;
 	struct division d[MAX_DIV];
-	struct wl_event_source *idle, *timer_asa, *timer_arr;
+	struct wl_event_source *idle, *timer_asa, *timer_arr, *timer_modos;
 	/* asa bajo el puntero (k: 0, 1 o 2 = punto) y su crecimiento animado */
 	struct division *sobre_d;
 	int sobre;
@@ -119,6 +122,14 @@ avisar(const char *texto)
 	nel_areas_cambio(R.server);
 }
 
+static int
+modos_otra_vez(void *data)
+{
+	(void)data;
+	nel_modos_cambio(R.server);
+	return 0;
+}
+
 /* ---------------------------------------------------------------- repartos */
 static struct division *
 div_de(struct workspace *ws, bool crear)
@@ -144,7 +155,7 @@ bool
 nel_reparto_activo(struct workspace *ws)
 {
 	struct division *d = div_de(ws, false);
-	return d && d->n;
+	return d && d->n && !d->mosaico;
 }
 
 static bool
@@ -190,6 +201,15 @@ slot(struct division *d, struct wlr_box z, int i)
 	float w = z.width - G, h = z.height - G;
 	bool vert = (d->n == 2 || d->n == 3) && d->vert;
 	struct wlr_box b;
+	if (d->mosaico) {
+		/* la grande a la izquierda y las demás en una columna, de alturas iguales (con 2 = mitad y mitad) */
+		int l = (int)(w * d->rx), k = d->n - 1;
+		if (i == 0) {
+			return (struct wlr_box){ x0, y0, l, (int)h + G };
+		}
+		int hc = ((int)h + G - (k - 1) * G) / k;
+		return (struct wlr_box){ x0 + l + G, y0 + (i - 1) * (hc + G), (int)w - l, hc };
+	}
 	if (d->n == 2) {
 		if (vert) {
 			int t = (int)(h * d->rx);
@@ -243,6 +263,9 @@ linea_de(struct division *d, struct wlr_box z, int k)
 		}
 		return L;
 	}
+	if (d->mosaico) {
+		return L;		/* Mosaico: solo la línea entre la grande y la columna */
+	}
 	if (d->n == 3) {
 		L.existe = true;
 		if (vert) {
@@ -289,11 +312,31 @@ limites(struct division *d, struct wlr_box z, int eje, float *lo, float *hi)
 	float w = z.width - G, h = z.height - G;
 	*lo = LIM_MIN;
 	*hi = LIM_MAX;
-	int mw[4] = { 0 }, mh[4] = { 0 };
+	int mw[MAX_HUECOS] = { 0 }, mh[MAX_HUECOS] = { 0 };
 	for (int i = 0; i < d->n; i++) {
 		if (d->v[i]) {
 			minimo_visible(d->v[i], &mw[i], &mh[i]);
 		}
+	}
+	if (d->mosaico) {
+		/*
+		 * La grande, al menos la mitad y su mínimo; la columna se ensancha hasta el mínimo de las que caben de
+		 * alto en su hueco (las que no, se ven como copia)
+		 */
+		int nb = 0;
+		for (int i = 1; i < d->n; i++) {
+			struct wlr_box c = slot(d, z, i);
+			if (d->v[i] && mh[i] <= c.height && mw[i] > nb) {
+				nb = mw[i];
+			}
+		}
+		float l = (float)mw[0] / w, u = 1.0f - (float)nb / w;
+		*lo = l > 0.5f ? l : 0.5f;
+		*hi = u < *hi ? u : *hi;
+		if (*hi < *lo) {
+			*hi = *lo;	/* no cabe la columna a lo ancho: la grande manda */
+		}
+		return eje == 0;
 	}
 	bool vert = (d->n == 2 || d->n == 3) && d->vert;
 	/* qué huecos quedan antes (a) y después (b) de la línea, y en qué dimensión */
@@ -407,7 +450,7 @@ colocar_asas(struct division *d)
 			asa_poner(d->asa[k], L.cx, L.cy, L.vertical, crece_de(d, k));
 		}
 	}
-	bool punto = d->n == 4;
+	bool punto = d->n == 4 && !d->mosaico;
 	wlr_scene_node_set_enabled(&d->punto_borde->node, punto);
 	wlr_scene_node_set_enabled(&d->punto->node, punto);
 	if (punto) {
@@ -460,6 +503,19 @@ quitar_asas(struct division *d)
 	if (R.arr_d == d) {
 		R.arr_d = NULL;
 	}
+}
+
+/* Mosaico deja de usar el reparto de esta área (otro modo, «Dividir pantalla», una sola ventana…) */
+static void
+mosaico_fin(struct division *d)
+{
+	if (!d->mosaico) {
+		return;
+	}
+	quitar_asas(d);
+	memset(d->v, 0, sizeof(d->v));
+	d->n = 0;
+	d->mosaico = false;
 }
 
 /* el muelle del asa: se pasa un poco y vuelve (como la demo) */
@@ -528,6 +584,11 @@ aplicar(struct division *d, bool animar)
 		return;
 	}
 	d->zona = zona_de(d);
+	if (d->mosaico) {
+		colocar_asas(d);
+		nel_modos_cambio(R.server);	/* nel-modos coloca las de Mosaico (reales o copias) en sus huecos */
+		return;
+	}
 	for (int i = 0; i < d->n; i++) {
 		if (d->v[i]) {
 			mover(d->v[i], slot(d, d->zona, i), animar);
@@ -541,6 +602,24 @@ static void
 apilar(struct division *d, struct view *preferida)
 {
 	if (!d->n || !d->arbol) {
+		return;
+	}
+	if (d->mosaico) {
+		/* Mosaico no cambia el apilado: las asas, encima de la más alta de sus ventanas */
+		struct wlr_scene_node *nodo, *arriba = NULL;
+		wl_list_for_each_reverse(nodo, &d->ws->tree->children, link) {
+			for (int i = 0; i < d->n && !arriba; i++) {
+				if (d->v[i] && d->v[i]->scene_tree && &d->v[i]->scene_tree->node == nodo) {
+					arriba = nodo;
+				}
+			}
+			if (arriba) {
+				break;
+			}
+		}
+		if (arriba && arriba != &d->arbol->node) {
+			wlr_scene_node_place_above(&d->arbol->node, arriba);
+		}
 		return;
 	}
 	/* la que se baja la primera queda la de más arriba de las repartidas: la que se acaba de subir (o se arrastra) */
@@ -569,11 +648,9 @@ nel_reparto_subida(struct view *view)
 		return;
 	}
 	struct view *root = view_get_root(view);
-	if (root && root->nel_div.en) {
-		struct division *d = div_de(root->workspace, false);
-		if (d) {
-			apilar(d, root);
-		}
+	struct division *d = root ? div_de(root->workspace, false) : NULL;
+	if (d && (root->nel_div.en || (d->mosaico && d->n))) {
+		apilar(d, root);
 	}
 }
 
@@ -630,7 +707,7 @@ salir(struct view *v, bool animar)
 static void
 deshacer(struct division *d, bool animar, const char *texto)
 {
-	if (!d->n) {
+	if (!d->n || d->mosaico) {
 		return;
 	}
 	for (int i = 0; i < d->n; i++) {
@@ -661,6 +738,12 @@ deshacer(struct division *d, bool animar, const char *texto)
 		nel_areas_cambio(R.server);
 	}
 	nel_modos_cambio(R.server);
+	/*
+	 * El modo coloca ya, pero las que vuelven a su sitio se están deslizando (nel-anim las enseña al acabar): al
+	 * terminar, otra vez, para que las que el modo enseña como copia (Mosaico sin sitio, Escenario, Bordes,
+	 * Profundidad) se oculten detrás de su copia
+	 */
+	wl_event_source_timer_update(R.timer_modos, animar ? nel_anim_duracion(440) + 80 : 0);
 }
 
 static int
@@ -722,6 +805,9 @@ dividir(struct server *server, int n, bool vert)
 	struct division *d = div_de(ws, true);
 	if (!d) {
 		return;
+	}
+	if (d->mosaico) {
+		mosaico_fin(d);
 	}
 	if (d->n) {
 		deshacer(d, false, "");
@@ -840,7 +926,7 @@ nel_reparto_orden(struct server *server, const char *args)
 	}
 	struct workspace *ws = server->workspaces.current;
 	struct division *d = div_de(ws, false);
-	bool hay = d && d->n;
+	bool hay = d && d->n && !d->mosaico;	/* el reparto de Mosaico no cuenta: el botón divide encima */
 	if (!strncmp(args, "deshacer", 8)) {
 		if (hay) {
 			deshacer(d, true, NULL);
@@ -905,8 +991,8 @@ revisar(void *data)
 				v->nel_div.min_boton = false;
 			}
 		}
-		if (!d->n) {
-			continue;
+		if (!d->n || d->mosaico) {
+			continue;		/* Mosaico: lo recoloca nel-modos */
 		}
 		if (!salida_existe(d->out)) {
 			deshacer(d, false, NULL);
@@ -937,7 +1023,7 @@ revisar(void *data)
 					d->v[j++] = d->v[i];
 				}
 			}
-			for (int i = j; i < 4; i++) {
+			for (int i = j; i < MAX_HUECOS; i++) {
 				d->v[i] = NULL;
 			}
 			d->n = quedan;
@@ -981,7 +1067,7 @@ nel_reparto_view_destroy(struct view *view)
 		R.enfocar = NULL;
 	}
 	for (int k = 0; k < MAX_DIV; k++) {
-		for (int i = 0; i < 4; i++) {
+		for (int i = 0; i < MAX_HUECOS; i++) {
 			if (R.d[k].v[i] == view) {
 				R.d[k].v[i] = NULL;
 				nel_reparto_cambio(R.server);
@@ -1124,7 +1210,7 @@ nel_reparto_soltar(struct view *view)
 	struct division *d = R.dest_d;
 	int i = R.dest_i;
 	marcar_destino(NULL, -1);
-	if (!d || !d->n || i < 0 || i >= d->n || !d->v[i] || d->v[i] == view) {
+	if (!d || !d->n || d->mosaico || i < 0 || i >= d->n || !d->v[i] || d->v[i] == view) {
 		return false;
 	}
 	struct view *t = d->v[i];
@@ -1207,7 +1293,9 @@ nel_reparto_reparar(void)
 		return;
 	}
 	for (int k = 0; k < MAX_DIV; k++) {
-		if (R.d[k].n) {
+		if (R.d[k].mosaico) {
+			mosaico_fin(&R.d[k]);
+		} else if (R.d[k].n) {
 			deshacer(&R.d[k], false, NULL);
 		}
 	}
@@ -1223,7 +1311,7 @@ asa_en(struct server *server, double x, double y, int *k)
 		return NULL;
 	}
 	struct wlr_box z = d->zona;
-	if (d->n == 4) {
+	if (d->n == 4 && !d->mosaico) {
 		struct linea a = linea_de(d, z, 0), b = linea_de(d, z, 1);
 		if ((x - a.cx) * (x - a.cx) + (y - b.cy) * (y - b.cy) <= 15 * 15) {
 			*k = 2;
@@ -1307,7 +1395,7 @@ nel_reparto_movimiento(struct server *server)
 				&& g->scene_tree->node.parent == d->arbol->node.parent) {
 			wlr_scene_node_place_above(&g->scene_tree->node, &d->arbol->node);
 		}
-		int i = d && d->n ? destino_en(d, g, x, y) : -1;
+		int i = d && d->n && !d->mosaico ? destino_en(d, g, x, y) : -1;
 		marcar_destino(i >= 0 ? d : NULL, i);
 	} else if (R.marco) {
 		marcar_destino(NULL, -1);	/* arrastre cancelado */
@@ -1373,7 +1461,11 @@ nel_reparto_boton(struct server *server, uint32_t boton, bool pulsado, uint32_t 
 	/* doble pulsación: con 2 o 3 gira; con 4, otra vez 50/50 */
 	if (R.ult_d == d && R.ult_k == k && msec - R.ult_msec < DOBLE_MS) {
 		R.ult_d = NULL;
-		if (d->n == 2 || d->n == 3) {
+		if (d->mosaico) {
+			d->rx = RX_MOSAICO;
+			ajustar_proporciones(d, d->zona);
+			aplicar(d, true);
+		} else if (d->n == 2 || d->n == 3) {
 			girar(d);
 		} else {
 			d->rx = d->ry = 0.5f;
@@ -1397,6 +1489,71 @@ nel_reparto_boton(struct server *server, uint32_t boton, bool pulsado, uint32_t 
 	return true;
 }
 
+/* ---------------------------------------------------------------- Mosaico */
+/*
+ * Mosaico (nel-modos) reparte con este mismo código: la grande (vs[0], la activa) + una columna, la misma línea
+ * arrastrable con su asa, los mismos límites por el tamaño mínimo de las apps. Devuelve en huecos[i] la caja
+ * visible de cada una y en cabe[i] si cabe entera (si no, nel-modos la enseña como copia). Devuelve cuántas
+ * reparte (máx. MAX_HUECOS); 0 si no puede (pantalla dividida con el botón en esta área).
+ */
+int
+nel_reparto_mosaico(struct workspace *ws, struct output *out, struct view **vs, int n,
+		struct wlr_box *huecos, bool *cabe)
+{
+	if (!R.server || !ws || !out || n < 2) {
+		nel_reparto_mosaico_fin(ws);
+		return 0;
+	}
+	struct division *d = div_de(ws, true);
+	if (!d || (d->n && !d->mosaico)) {
+		return 0;
+	}
+	if (!d->mosaico) {
+		d->mosaico = true;
+		d->rx = RX_MOSAICO;
+		d->ry = 0.5f;
+		d->vert = false;
+	}
+	n = n > MAX_HUECOS ? MAX_HUECOS : n;
+	d->out = out;
+	d->n = n;
+	memset(d->v, 0, sizeof(d->v));
+	for (int i = 0; i < n; i++) {
+		d->v[i] = vs[i];
+	}
+	d->zona = zona_de(d);
+	if (!R.arr_d) {
+		ajustar_proporciones(d, d->zona);	/* arrastrando ya lo limita arrastrar_a */
+	}
+	for (int i = 0; i < n; i++) {
+		huecos[i] = slot(d, d->zona, i);
+		int mw, mh;
+		minimo_visible(vs[i], &mw, &mh);
+		cabe[i] = i == 0 || (mw <= huecos[i].width && mh <= huecos[i].height);
+	}
+	crear_asas(d);
+	colocar_asas(d);
+	apilar(d, NULL);
+	return n;
+}
+
+void
+nel_reparto_mosaico_fin(struct workspace *ws)
+{
+	for (int k = 0; k < MAX_DIV && R.server; k++) {
+		if (R.d[k].mosaico && (!ws || R.d[k].ws == ws)) {
+			mosaico_fin(&R.d[k]);
+		}
+	}
+}
+
+/* ¿se está arrastrando la línea de Mosaico? (nel-modos coloca sin deslizar: sigue al puntero) */
+bool
+nel_reparto_arrastrando_mosaico(void)
+{
+	return R.arr_d && R.arr_d->mosaico;
+}
+
 /* ---------------------------------------------------------------- estado */
 void
 nel_reparto_json(FILE *f)
@@ -1418,7 +1575,7 @@ nel_reparto_json(FILE *f)
 	/* empieza_vertical: pantalla en vertical → la 1.ª pulsación es «arriba y abajo» (el botón en reposo lo dibuja) */
 	fprintf(f, ", \"division\": {\"n\": %d, \"vertical\": %s, \"empieza_vertical\": %s, \"repartibles\": %d, "
 		"\"aviso_n\": %d, \"aviso\": \"",
-		d ? d->n : 0, d && d->n && d->vert ? "true" : "false", empieza_vertical(server) ? "true" : "false",
+		d && !d->mosaico ? d->n : 0, d && d->n && !d->mosaico && d->vert ? "true" : "false", empieza_vertical(server) ? "true" : "false",
 		nc, R.aviso_n);
 	for (const char *s = R.aviso; *s; s++) {
 		if (*s == '"' || *s == '\\') {
@@ -1447,4 +1604,5 @@ nel_reparto_init(struct server *server)
 	R.server = server;
 	R.timer_asa = wl_event_loop_add_timer(server->wl_event_loop, tick_asa, NULL);
 	R.timer_arr = wl_event_loop_add_timer(server->wl_event_loop, tick_arrastre, NULL);
+	R.timer_modos = wl_event_loop_add_timer(server->wl_event_loop, modos_otra_vez, NULL);
 }
