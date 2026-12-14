@@ -45,4 +45,7 @@ bool nel_reparto_arrastrando_mosaico(void);
 /* touch.c: ¿el dedo cae en una línea? (entonces se emula el ratón, aunque haya una app debajo) */
 bool nel_reparto_toque(struct server *server, double x, double y);
 
+/* ¿hay un reparto (no Mosaico) en ese escritorio y pantalla? (la barra de abajo se oculta) */
+bool nel_reparto_en_salida(struct workspace *ws, struct output *output);
+
 #endif

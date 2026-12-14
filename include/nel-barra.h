@@ -32,4 +32,7 @@ bool nel_barra_panel_sobre_barra(struct wlr_scene_layer_surface_v1 *layer, struc
 /* Pulsación del ratón: cierra los paneles emergentes de Nel si se pulsa fuera de ellos */
 void nel_paneles_clic(struct server *server);
 
+/* espacio que dejará libre la barra de abajo al ocultarse (0 si ya está oculta o nunca se oculta) */
+int nel_barra_reserva_auto(struct output *output);
+
 #endif

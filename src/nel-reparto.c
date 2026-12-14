@@ -217,6 +217,13 @@ static struct wlr_box
 zona_de(struct division *d)
 {
 	struct wlr_box z = output_usable_area_in_layout_coords(d->out);
+	if (!d->mosaico) {
+		/* la barra de abajo se oculta con la pantalla dividida (como con una maximizada): repartir ya sin ella */
+		struct wlr_box o;
+		wlr_output_layout_get_box(R.server->output_layout, d->out->wlr_output, &o);
+		int abajo = z.y + z.height + nel_barra_reserva_auto(d->out);
+		z.height = (abajo < o.y + o.height ? abajo : o.y + o.height) - z.y;
+	}
 	z.x += MARGEN;
 	z.y += MARGEN;
 	z.width -= 2 * MARGEN;
@@ -603,6 +610,9 @@ mover(struct view *v, struct wlr_box caja, bool animar)
 		return;
 	}
 	struct wlr_box antes = nel_anim_caja_visible(v, v->current);
+	/* como si la hubiera movido el usuario: si no, al ocultarse o volver la barra labwc le devolvía la caja de
+	 * antes del cambio (la de antes del reparto, o la del reparto al deshacer) */
+	view_invalidate_last_layout_geometry(v);
 	view_move_resize(v, g);
 	if (animar) {
 		nel_anim_view_maximize(v, antes);	/* se desliza con la curva y la duración de siempre */
@@ -730,6 +740,7 @@ salir(struct view *v, bool animar)
 		return;
 	}
 	struct wlr_box antes = nel_anim_caja_visible(v, v->current);
+	view_invalidate_last_layout_geometry(v);
 	view_move_resize(v, v->nel_div.antes);
 	if (animar && v->mapped && !v->minimized) {
 		nel_anim_view_maximize(v, antes);
@@ -1156,6 +1167,17 @@ revisar(void *data)
 	if (cambio) {
 		nel_areas_cambio(R.server);
 	}
+}
+
+bool
+nel_reparto_en_salida(struct workspace *ws, struct output *output)
+{
+	for (int k = 0; k < MAX_DIV; k++) {
+		if (R.d[k].ws == ws && R.d[k].out == output && R.d[k].n && !R.d[k].mosaico) {
+			return true;
+		}
+	}
+	return false;
 }
 
 void

@@ -32,6 +32,7 @@
 #include "nel-anim.h"
 #include "nel-areas.h"
 #include "nel-barra.h"
+#include "nel-reparto.h"
 #include "node.h"
 #include "view.h"
 #include "workspaces.h"
@@ -376,7 +377,8 @@ comprobar(void *data)
 			}
 		}
 		bool auto_ = rc.nel_barra_auto > 0;
-		bool ignora = auto_ && maximizada;
+		/* también con «Dividir pantalla» en esta pantalla (no con Mosaico): las repartidas llegan hasta abajo */
+		bool ignora = auto_ && (maximizada || nel_reparto_en_salida(server->workspaces.current, output));
 
 		/* pantalla completa: animar la entrada/salida (labwc oculta/muestra la capa) */
 		if (completa && !output->nel_barra.pantalla_completa) {
@@ -409,8 +411,9 @@ comprobar(void *data)
 			for (int i = 0; i < n; i++) {
 				nel_anim_view_maximize(afectadas[i], antes[i]);
 			}
-			wlr_log(WLR_INFO, "nel-barra: %s", ignora ? "oculta (ventana maximizada)"
+			wlr_log(WLR_INFO, "nel-barra: %s", ignora ? "oculta (ventana maximizada o pantalla dividida)"
 				: "visible");
+			nel_reparto_cambio(server);	/* por si la zona del reparto cambió */
 		}
 		int destino = (ignora && !output->nel_barra.revelada) ? alto_barra(output) : 0;
 		animar_a(output, destino);
@@ -547,6 +550,19 @@ reserva_barra(struct output *output)
 		}
 	}
 	return r;
+}
+
+/*
+ * Lo que la barra de abajo dejará libre al ocultarse (para que «Dividir pantalla» reparta desde el principio con
+ * ese espacio: si no, las ventanas se deslizarían dos veces). 0 si ya está oculta o no se oculta nunca.
+ */
+int
+nel_barra_reserva_auto(struct output *output)
+{
+	if (!output || rc.nel_barra_auto <= 0 || output->nel_barra.ignora_zona) {
+		return 0;
+	}
+	return reserva_barra(output);
 }
 
 bool
