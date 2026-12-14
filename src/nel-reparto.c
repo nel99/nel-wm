@@ -41,7 +41,7 @@
 
 #define G 10			/* hueco entre ventanas */
 #define MARGEN 10		/* margen dentro del área útil */
-#define ZONA 22			/* ancho de la zona que responde de cada línea */
+#define ZONA G			/* con el ratón, la línea responde solo en el hueco: si entraba en las ventanas tapaba sus barras de desplazamiento */
 #define ZONA_DEDO 44		/* con el dedo, más ancha (y el punto central, más grande) */
 #define LIM_MIN 0.22f
 #define LIM_MAX 0.78f
@@ -1439,7 +1439,7 @@ static struct division *
 asa_en(struct server *server, double x, double y, int *k)
 {
 	/* las de todas las pantallas del escritorio actual (con el dedo, el puntero aún no ha llegado ahí) */
-	int ancho = R.dedo ? ZONA_DEDO : ZONA, radio = R.dedo ? 24 : 15;
+	int ancho = R.dedo ? ZONA_DEDO : ZONA, radio = R.dedo ? 24 : 9;
 	for (int j = 0; j < MAX_DIV; j++) {
 		struct division *d = &R.d[j];
 		if (d->ws != server->workspaces.current || !d->n || !d->arbol) {
