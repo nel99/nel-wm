@@ -42,4 +42,7 @@ int nel_reparto_mosaico(struct workspace *ws, struct output *out, struct view **
 void nel_reparto_mosaico_fin(struct workspace *ws);
 bool nel_reparto_arrastrando_mosaico(void);
 
+/* touch.c: ¿el dedo cae en una línea? (entonces se emula el ratón, aunque haya una app debajo) */
+bool nel_reparto_toque(struct server *server, double x, double y);
+
 #endif

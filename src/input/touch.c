@@ -10,6 +10,7 @@
 #include "labwc.h"
 #include "config/mousebind.h"
 #include "action.h"
+#include "nel-reparto.h"
 
 /* Holds layout -> surface offsets to report motion events in relative coords */
 struct touch_point {
@@ -39,6 +40,11 @@ touch_get_coords(struct seat *seat, struct wlr_touch *touch, double x, double y,
 	double lx, ly;
 	wlr_cursor_absolute_to_layout_coords(seat->cursor, &touch->base,
 		x, y, &lx, &ly);
+
+	/* Nel WM: un dedo en una línea de «Dividir pantalla» es para su asa (ratón emulado) */
+	if (nel_reparto_toque(seat->server, lx, ly)) {
+		return NULL;
+	}
 
 	double sx, sy;
 	struct wlr_scene_node *node =
