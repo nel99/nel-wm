@@ -190,6 +190,11 @@ blur_buffer(struct wlr_scene_buffer *buffer, int sx, int sy, void *data)
 			&& !strcmp(ls->namespace, "waybar")) {
 		modo = 1;
 	}
+	/* «Hoy» (nel-hoy): su velo siempre con blur completo, aunque el resto esté sin blur (decisión de Manuel,
+	 * 14-12); con la GPU muy ocupada, ligero; con la batería baja, nada (como todo lo demás) */
+	if (ls && quiere && !por_bateria && ls->namespace && !strcmp(ls->namespace, "nel-hoy")) {
+		modo = por_gpu ? 1 : 2;
+	}
 	bool activo = quiere && modo > 0;
 	wlr_scene_buffer_set_backdrop_blur(buffer, activo);
 	if (activo) {
