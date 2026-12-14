@@ -25,6 +25,7 @@
 #include <wlr/util/log.h>
 #include "nel-bloqueo.h"
 #include "nel-modos.h"
+#include "nel-reparto.h"
 #include "labwc.h"
 #include "nel-anim.h"
 #include "nel-areas.h"
@@ -131,8 +132,10 @@ publicar(void *data)
 			break;
 		}
 	}
-	fprintf(f, ", \"interactivo\": %s, \"pantalla_completa\": %s}\n",
+	fprintf(f, ", \"interactivo\": %s, \"pantalla_completa\": %s",
 		interactivo ? "true" : "false", completa ? "true" : "false");
+	nel_reparto_json(f);	/* «Dividir pantalla» del escritorio actual */
+	fputs("}\n", f);
 	fclose(f);
 	rename(tmp, ruta_estado);
 }
@@ -151,6 +154,7 @@ nel_areas_cambio(struct server *server)
 	/* Nel WM: lo que cambia las áreas puede cambiar también la barra automática y los modos */
 	nel_barra_cambio(server);
 	nel_modos_cambio(server);
+	nel_reparto_cambio(server);
 	if (!idle_src && ruta_estado[0]) {
 		idle_src = wl_event_loop_add_idle(server->wl_event_loop, publicar, server);
 	}
@@ -270,6 +274,7 @@ orden(struct server *server, const char *s)
 		nel_fundido_cancelar();
 		nel_anim_terminar_todas();
 		nel_modos_reparar();
+		nel_reparto_reparar();
 		wlr_log(WLR_INFO, "nel-areas: reparar (vista, fundido y animaciones cancelados)");
 		return;
 	}
@@ -291,6 +296,10 @@ orden(struct server *server, const char *s)
 	}
 	if (!strncmp(s, "capsula ", 8)) {
 		nel_capsulas_orden(server, s + 8);
+		return;
+	}
+	if (!strncmp(s, "dividir", 7) && (s[7] == '\0' || s[7] == ' ')) {
+		nel_reparto_orden(server, s[7] ? s + 8 : "");
 		return;
 	}
 	if (!strncmp(s, "app ", 4)) {

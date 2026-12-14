@@ -32,6 +32,7 @@
 #include "nel-anim.h"
 #include "nel-areas.h"
 #include "nel-modos.h"
+#include "nel-reparto.h"
 #include "ssd.h"
 #include "view.h"
 #include "workspaces.h"
@@ -708,7 +709,8 @@ fuera_de_modo(struct view *view)
 {
 	return view->maximized != VIEW_AXIS_NONE || view->fullscreen
 		|| view_contains_window_type(view, NET_WM_WINDOW_TYPE_DIALOG)
-		|| view_is_always_on_top(view) || view->visible_on_all_workspaces;
+		|| view_is_always_on_top(view) || view->visible_on_all_workspaces
+		|| view->nel_div.en;	/* «Dividir pantalla»: las repartidas, en pausa */
 }
 
 /* mueve/redimensiona la real para que su caja VISIBLE (con decoración) sea «caja» */
@@ -975,6 +977,10 @@ colocar(void *data)
 	if (!activa_dentro && n) {
 		activa = vs[0];
 	}
+	/* «Dividir pantalla» activo en esta área: Mosaico se suspende (las nuevas flotan) */
+	if (es("mosaico") && nel_reparto_activo(ws)) {
+		n = 0;
+	}
 
 	/* zona útil (sin barras) de la salida de la activa */
 	struct output *out = activa && activa->output ? activa->output : output_nearest_to_cursor(server);
@@ -998,7 +1004,7 @@ colocar(void *data)
 			if (v->workspace != ws || !v->mapped || v->minimized || v == activa
 					|| v == server->active_view || view_is_always_on_top(v)
 					|| view_contains_window_type(v, NET_WM_WINDOW_TYPE_DIALOG)
-					|| !fuera_de_modo(v)) {
+					|| !fuera_de_modo(v) || v->nel_div.en) {
 				continue;		/* las del modo van como copias en la escalera */
 			}
 			a = alfa_de(v, true);

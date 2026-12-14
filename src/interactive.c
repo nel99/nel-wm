@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 #include <assert.h>
 #include "nel-modos.h"
+#include "nel-reparto.h"
 #include "edges.h"
 #include "input/keyboard.h"
 #include "labwc.h"
@@ -267,6 +268,11 @@ interactive_finish(struct view *view)
 			snap_to_edge(view);
 		}
 		nel_modos_arrastrada(view);	/* Nel WM: se queda donde la deja el usuario */
+	}
+	/* Nel WM: una repartida movida o redimensionada a mano sale del reparto */
+	if (view->server->input_mode == LAB_INPUT_STATE_MOVE
+			|| view->server->input_mode == LAB_INPUT_STATE_RESIZE) {
+		nel_reparto_arrastrada(view);
 	}
 
 	interactive_cancel(view);

@@ -25,6 +25,7 @@
 #include "ssd.h"
 #include "nel-areas.h"
 #include "nel-modos.h"
+#include "nel-reparto.h"
 #include "nel-escala.h"
 #include "nel-vista.h"
 #include "nel-barra.h"
@@ -1351,6 +1352,7 @@ set_maximized(struct view *view, enum view_axis maximized)
 	/* Nel WM: cualquier cambio de maximizado (botón, doble clic, arrastrar…) */
 	nel_barra_cambio(view->server);
 	nel_modos_cambio(view->server);	/* maximizar/restaurar: las demás se apartan o vuelven */
+	nel_reparto_cambio(view->server);	/* una repartida maximizada sale del reparto */
 
 	/*
 	 * Ensure that follow-up actions like SnapToEdge / SnapToRegion
@@ -2332,6 +2334,9 @@ view_move_to_front(struct view *view)
 		move_to_front(view);
 	}
 
+	/* Nel WM: una repartida sube solo hasta debajo de las flotantes */
+	nel_reparto_subida(view);
+
 	cursor_update_focus(view->server);
 	desktop_update_top_layer_visibility(view->server);
 }
@@ -2555,6 +2560,7 @@ view_destroy(struct view *view)
 	struct server *server = view->server;
 	nel_anim_view_destroy(view);
 	nel_modos_view_destroy(view);
+	nel_reparto_view_destroy(view);
 	nel_escala_view_destroy(view);
 	nel_vista_view_destroy(view);
 	nel_areas_cambio(server);
