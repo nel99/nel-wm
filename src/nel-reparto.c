@@ -416,7 +416,11 @@ crear_asas(struct division *d)
 	if (d->arbol) {
 		return;
 	}
-	static const float negro[4] = { 0, 0, 0, 1 }, blanco[4] = { 1, 1, 1, 1 };
+	/*
+	 * Alpha 0.99, not 1: SceneFX 0.3 does not draw a fully opaque rect with rounded corners (it vanished in the
+	 * bench). 0.99 looks the same.
+	 */
+	static const float negro[4] = { 0, 0, 0, 0.99f }, blanco[4] = { 0.99f, 0.99f, 0.99f, 0.99f };
 	d->arbol = wlr_scene_tree_create(d->ws->tree);
 	for (int k = 0; k < 2; k++) {
 		d->asa[k] = wlr_scene_rect_create(d->arbol, 5, 54, negro);
