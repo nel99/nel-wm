@@ -281,6 +281,7 @@ handle_surface_commit(struct wl_listener *listener, void *data)
 	/* Nel WM: blur */
 	nel_blur_layer_commit(output, layer->scene_layer_surface);
 	nel_anim_layer_commit(layer->scene_layer_surface);
+	nel_barra_capa_commit(output);
 
 	/* Process layer change */
 	if (committed & WLR_LAYER_SURFACE_V1_STATE_LAYER) {

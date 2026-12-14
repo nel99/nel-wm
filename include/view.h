@@ -291,6 +291,14 @@ struct view {
 		bool libre;		/* la ha colocado el usuario en este modo: no se mueve sola */
 		struct wlr_box orig;
 	} nel_modo;
+	/* Nel WM, nel-reparto.c («Dividir pantalla»): repartida en un hueco del escritorio */
+	struct {
+		bool en;		/* está en el reparto de su escritorio */
+		bool min_boton;		/* la minimizó el botón (sobraba): vuelve al deshacer */
+		bool maxi;		/* estaba maximizada al entrar (eje) */
+		int eje;		/* enum view_axis de antes */
+		struct wlr_box antes;	/* geometría de antes de entrar (contenido, como view->pending) */
+	} nel_div;
 	/* Nel WM, nel-escala.c: proporción en uso y el último tamaño que puso (si cambia por otra vía, se recalcula) */
 	struct {
 		double aspecto;

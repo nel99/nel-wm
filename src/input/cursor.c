@@ -9,6 +9,7 @@
 #include <wlr/util/region.h>
 #include "nel-bloqueo.h"
 #include "nel-modos.h"
+#include "nel-reparto.h"
 #include "nel-escala.h"
 #include "action.h"
 #include "common/macros.h"
@@ -593,6 +594,10 @@ cursor_process_motion(struct server *server, uint32_t time, double *sx, double *
 		if (nel_vista_movimiento(server)) {
 			return false;
 		}
+		/* «Dividir pantalla»: asas de las líneas (pasar por encima y arrastrar) */
+		if (nel_reparto_movimiento(server)) {
+			return false;
+		}
 		/* modo Bordes, la ventana del borde asoma */
 		nel_modos_movimiento(server);
 	}
@@ -1039,6 +1044,10 @@ cursor_process_button_press(struct seat *seat, uint32_t button, uint32_t time_ms
 	if (!bloqueada && nel_vista_boton(server, button, true)) {
 		return false;
 	}
+	/* Nel WM: «Dividir pantalla», pulsar un asa (arrastrar o doble pulsación) */
+	if (!bloqueada && nel_reparto_boton(server, button, true, time_msec)) {
+		return false;
+	}
 	/* Nel WM: pulsar una ventana reducida (modos Escenario, Bordes, Profundidad) la activa */
 	if (!bloqueada && nel_modos_boton(server, button, true)) {
 		return false;
@@ -1150,6 +1159,9 @@ cursor_process_button_release(struct seat *seat, uint32_t button,
 			}
 		}
 		if (nel_vista_boton(server, button, false)) {
+			return false;
+		}
+		if (nel_reparto_boton(server, button, false, time_msec)) {
 			return false;
 		}
 		if (nel_modos_boton(server, button, false)) {

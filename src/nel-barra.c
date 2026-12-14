@@ -30,7 +30,9 @@
 #include "labwc.h"
 #include "layers.h"
 #include "nel-anim.h"
+#include "nel-areas.h"
 #include "nel-barra.h"
+#include "nel-reparto.h"
 #include "node.h"
 #include "view.h"
 #include "workspaces.h"
@@ -136,7 +138,13 @@ nel_barra_caja_dock(struct output *output, struct wlr_box *caja)
 		if (!wlr_scene_node_coords(nodo, &lx, &ly)) {
 			continue;
 		}
-		*caja = (struct wlr_box){ lx, ly, (int)ls->current.actual_width, (int)ls->current.actual_height };
+		/* waybar se ensancha (y dibuja hacia la derecha) si no le cabe todo en la caja que se le dio: la barra que se
+		 * ve es su superficie */
+		int ancho = ls->surface->current.width > (int)ls->current.actual_width
+			? ls->surface->current.width : (int)ls->current.actual_width;
+		int alto = ls->surface->current.height > (int)ls->current.actual_height
+			? ls->surface->current.height : (int)ls->current.actual_height;
+		*caja = (struct wlr_box){ lx, ly, ancho, alto };
 		return caja->width > 0 && caja->height > 0;
 	}
 	return false;
@@ -190,10 +198,26 @@ isla_sobre_barra(struct output *output)
 	}
 }
 
+/* si la barra de abajo cambió de tamaño o de sitio, el estado lo publica (el menú de «Dividir pantalla» se
+ * coloca encima del botón). También en cada commit de una capa: waybar se ensancha cambiando solo su
+ * superficie, sin pedir otro tamaño (y entonces labwc no vuelve a colocar las capas) */
+void
+nel_barra_capa_commit(struct output *output)
+{
+	static struct wlr_box antes;
+	struct wlr_box caja;
+	if (output && nel_barra_caja_dock(output, &caja) && !wlr_box_equal(&caja, &antes)) {
+		antes = caja;
+		nel_areas_publicar(output->server);
+	}
+}
+
 void
 nel_barra_tras_colocar(struct output *output)
 {
 	isla_sobre_barra(output);
+
+	nel_barra_capa_commit(output);
 
 	/* layers_arrange acaba de poner la barra en su sitio (desplazamiento 0) */
 	int d = output->nel_barra.desplaz;
@@ -353,7 +377,8 @@ comprobar(void *data)
 			}
 		}
 		bool auto_ = rc.nel_barra_auto > 0;
-		bool ignora = auto_ && maximizada;
+		/* también con «Dividir pantalla» en esta pantalla (no con Mosaico): las repartidas llegan hasta abajo */
+		bool ignora = auto_ && (maximizada || nel_reparto_en_salida(server->workspaces.current, output));
 
 		/* pantalla completa: animar la entrada/salida (labwc oculta/muestra la capa) */
 		if (completa && !output->nel_barra.pantalla_completa) {
@@ -386,8 +411,9 @@ comprobar(void *data)
 			for (int i = 0; i < n; i++) {
 				nel_anim_view_maximize(afectadas[i], antes[i]);
 			}
-			wlr_log(WLR_INFO, "nel-barra: %s", ignora ? "oculta (ventana maximizada)"
+			wlr_log(WLR_INFO, "nel-barra: %s", ignora ? "oculta (ventana maximizada o pantalla dividida)"
 				: "visible");
+			nel_reparto_cambio(server);	/* por si la zona del reparto cambió */
 		}
 		int destino = (ignora && !output->nel_barra.revelada) ? alto_barra(output) : 0;
 		animar_a(output, destino);
@@ -526,6 +552,19 @@ reserva_barra(struct output *output)
 	return r;
 }
 
+/*
+ * Lo que la barra de abajo dejará libre al ocultarse (para que «Dividir pantalla» reparta desde el principio con
+ * ese espacio: si no, las ventanas se deslizarían dos veces). 0 si ya está oculta o no se oculta nunca.
+ */
+int
+nel_barra_reserva_auto(struct output *output)
+{
+	if (!output || rc.nel_barra_auto <= 0 || output->nel_barra.ignora_zona) {
+		return 0;
+	}
+	return reserva_barra(output);
+}
+
 bool
 nel_barra_panel_sobre_barra(struct wlr_scene_layer_surface_v1 *layer, struct wlr_box *usable)
 {
@@ -551,6 +590,7 @@ static const struct { const char *ns, *pid; int senal; } EMERGENTES[] = {
 	{ "nel-launcher", "launcher", SIGTERM }, { "nel-full", "launcher", SIGTERM },
 	{ "nel-agenda", "agenda", SIGTERM }, { "nel-quick", "quick", SIGTERM },
 	{ "nel-wifi", "wifi", SIGTERM }, { "nel-areas", "areas", SIGTERM },
+	{ "nel-dividir", "dividir", SIGTERM },	/* menú del botón «Dividir pantalla» */
 	{ "nel-isla", "isla", SIGUSR1 },
 };
 
