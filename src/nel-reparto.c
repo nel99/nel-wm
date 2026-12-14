@@ -1411,8 +1411,11 @@ nel_reparto_json(FILE *f)
 	wl_list_for_each(v, &server->views, link) {
 		nc += out && (repartible(v, ws, out) || v->nel_div.en);
 	}
-	fprintf(f, ", \"division\": {\"n\": %d, \"vertical\": %s, \"repartibles\": %d, \"aviso_n\": %d, \"aviso\": \"",
-		d ? d->n : 0, d && d->n && d->vert ? "true" : "false", nc, R.aviso_n);
+	/* empieza_vertical: pantalla en vertical → la 1.ª pulsación es «arriba y abajo» (el botón en reposo lo dibuja) */
+	fprintf(f, ", \"division\": {\"n\": %d, \"vertical\": %s, \"empieza_vertical\": %s, \"repartibles\": %d, "
+		"\"aviso_n\": %d, \"aviso\": \"",
+		d ? d->n : 0, d && d->n && d->vert ? "true" : "false", empieza_vertical(server) ? "true" : "false",
+		nc, R.aviso_n);
 	for (const char *s = R.aviso; *s; s++) {
 		if (*s == '"' || *s == '\\') {
 			fputc('\\', f);

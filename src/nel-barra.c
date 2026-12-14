@@ -551,6 +551,7 @@ static const struct { const char *ns, *pid; int senal; } EMERGENTES[] = {
 	{ "nel-launcher", "launcher", SIGTERM }, { "nel-full", "launcher", SIGTERM },
 	{ "nel-agenda", "agenda", SIGTERM }, { "nel-quick", "quick", SIGTERM },
 	{ "nel-wifi", "wifi", SIGTERM }, { "nel-areas", "areas", SIGTERM },
+	{ "nel-dividir", "dividir", SIGTERM },	/* menú del botón «Dividir pantalla» */
 	{ "nel-isla", "isla", SIGUSR1 },
 };
 
