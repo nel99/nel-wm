@@ -213,9 +213,50 @@ nel_barra_capa_commit(struct output *output)
 	}
 }
 
+/*
+ * «Hoy» (nel-hoy) ocupa toda la pantalla, pero la barra negra de abajo (y el campo de búsqueda) se ve encima
+ * de ella (Manuel, 15-12). Las dos están en la capa superior y «Hoy» se abre después: subir la barra.
+ */
+static void
+barra_sobre_hoy(struct output *output)
+{
+	struct wlr_scene_tree *arbol = output->layer_tree[ZWLR_LAYER_SHELL_V1_LAYER_TOP];
+	struct wlr_scene_node *nodo, *hoy = NULL;
+	wl_list_for_each(nodo, &arbol->children, link) {
+		struct lab_layer_surface *sup = capa_de(nodo);
+		const char *ns = sup ? sup->scene_layer_surface->layer_surface->namespace : NULL;
+		if (ns && !strcmp(ns, "nel-hoy")) {
+			hoy = nodo;
+		}
+	}
+	if (!hoy) {
+		return;
+	}
+	struct wlr_scene_node *debajo[MAX_COPIAS];
+	int n = 0;
+	wl_list_for_each(nodo, &arbol->children, link) {      /* bottom → top: solo las que están debajo */
+		if (nodo == hoy) {
+			break;
+		}
+		struct lab_layer_surface *sup = capa_de(nodo);
+		if (sup && n < MAX_COPIAS && nel_barra_es_barra(sup->scene_layer_surface)) {
+			debajo[n++] = nodo;
+		}
+	}
+	struct wlr_scene_node *ultimo = hoy;
+	for (int i = 0; i < n; i++) {   /* en su mismo orden, justo encima de «Hoy» */
+		wlr_scene_node_place_above(debajo[i], ultimo);
+		ultimo = debajo[i];
+	}
+	if (n) {
+		wlr_log(WLR_INFO, "nel-barra: barra de abajo puesta encima de «Hoy»");
+	}
+}
+
 void
 nel_barra_tras_colocar(struct output *output)
 {
+	barra_sobre_hoy(output);
 	isla_sobre_barra(output);
 
 	nel_barra_capa_commit(output);
