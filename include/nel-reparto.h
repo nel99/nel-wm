@@ -14,8 +14,9 @@ struct view;
 struct workspace;
 
 void nel_reparto_init(struct server *server);
-/* Orden de la FIFO (lo que va detrás de «dividir»): "" = ciclo del botón, "2h" "2v" "3h" "3v" "4",
- * "deshacer", "girar" */
+ /* Orden de la FIFO (lo que va detrás de «dividir»): "" = el botón (dividir o deshacer), "2h" "3h" "4"
+ * ("2v"/"3v" = lo mismo de lado a lado; ya no hay «arriba y abajo»),
+ * "deshacer" ("girar" ya no hace nada) */
 void nel_reparto_orden(struct server *server, const char *args);
 /* Algo cambió (ventanas, maximizar, área, salidas…): revisar los repartos (agrupado en un idle) */
 void nel_reparto_cambio(struct server *server);

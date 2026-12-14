@@ -995,47 +995,11 @@ dividir(struct server *server, int n, bool vert, bool bajar)
 		snprintf(nf, sizeof(nf), " %d ventanas no se pueden hacer tan pequeñas: quedan fuera.", nfuera);
 	}
 	snprintf(t, sizeof(t), "%s%s%s",
-		n == 2 ? (vert ? "Una arriba y otra abajo. Pulsa otra vez el botón y giran."
-			: "Una a cada lado. Pulsa otra vez el botón y giran.")
-		: n == 3 ? "La que estabas usando, en grande; las otras dos, al lado. Pulsa otra vez y giran."
+		n == 2 ? "Una a cada lado. Arrastra la línea del medio para cambiar el tamaño."
+		: n == 3 ? "La que estabas usando, en grande; las otras dos, al lado."
 		: "Cuatro ventanas en cuadrícula. El punto del centro mueve las dos líneas a la vez.", ex, nf);
 	avisar(t);
 	nel_modos_cambio(server);
-}
-
-static void
-girar(struct division *d)
-{
-	if (d->n != 2 && d->n != 3) {
-		return;
-	}
-	bool antes = d->vert;
-	d->vert = !d->vert;
-	d->rx = d->n == 3 ? 0.58f : 0.5f;
-	d->ry = 0.5f;
-	struct wlr_box z = zona_de(d);
-	if (!cabe_todo(d, z)) {
-		d->vert = antes;
-		avisar("Así no caben: alguna ventana no se puede hacer tan pequeña.");
-		return;
-	}
-	ajustar_proporciones(d, z);
-	aplicar(d, true);
-	avisar(d->n == 3 ? (d->vert ? "Ahora la grande arriba y dos debajo."
-			: "Ahora la grande a la izquierda y dos a la derecha.")
-		: d->vert ? "Ahora una arriba y otra abajo." : "Ahora una a la izquierda y otra a la derecha.");
-}
-
-/* la pantalla en vertical (o el HP en tableta) empieza por «arriba y abajo» */
-static bool
-empieza_vertical(struct server *server)
-{
-	struct output *out = output_nearest_to_cursor(server);
-	if (!out || !output_is_usable(out)) {
-		return false;
-	}
-	struct wlr_box z = output_usable_area_in_layout_coords(out);
-	return z.height > z.width;
 }
 
 void
@@ -1054,17 +1018,11 @@ nel_reparto_orden(struct server *server, const char *args)
 		return;
 	}
 	if (!strncmp(args, "girar", 5)) {
-		if (hay) {
-			girar(d);
-		}
-		return;
+		return;		/* ya no hay «arriba y abajo» (decisión de Manuel 14-12): siempre de izquierda a derecha */
 	}
 	if (!*args) {
-		/* el ciclo del botón: dividir → girar → deshacer (con 4: dividir → deshacer) */
-		bool primero = empieza_vertical(server);
-		if (hay && (d->n == 2 || d->n == 3) && d->vert == primero) {
-			girar(d);
-		} else if (hay) {
+		/* el botón: dividir → deshacer */
+		if (hay) {
 			deshacer(d, true, NULL);
 		} else {
 			int nc = 0;
@@ -1074,17 +1032,17 @@ nel_reparto_orden(struct server *server, const char *args)
 				nc += out && repartible(v, ws, out);
 			}
 			/* 2, 3 o 4 (con más, las cuatro más recientes y las demás a la barra) */
-			dividir(server, nc < 2 ? 2 : nc > 4 ? 4 : nc, primero, true);
+			dividir(server, nc < 2 ? 2 : nc > 4 ? 4 : nc, false, true);
 		}
 		return;
 	}
-	/* reparto elegido (menú del botón, fase 3): «2h» «2v» «3h» «3v» «4» */
+	/* reparto elegido (menú del botón): «2h» «3h» «4» («2v»/«3v» de antes = lo mismo de lado a lado) */
 	int n = args[0] - '0';
 	if (n >= 2 && n <= 4) {
 		if (hay) {
 			deshacer(d, false, "");
 		}
-		dividir(server, n, n < 4 && args[1] == 'v', false);
+		dividir(server, n, false, false);
 	}
 }
 
@@ -1631,17 +1589,16 @@ nel_reparto_boton(struct server *server, uint32_t boton, bool pulsado, uint32_t 
 		return false;
 	}
 	R.consumir_soltar = true;
-	/* doble pulsación: con 2 o 3 gira; con 4, otra vez 50/50 */
+	/* doble pulsación en una línea: vuelve a las proporciones de siempre */
 	if (R.ult_d == d && R.ult_k == k && msec - R.ult_msec < DOBLE_MS) {
 		R.ult_d = NULL;
 		if (d->mosaico) {
 			d->rx = RX_MOSAICO;
 			ajustar_proporciones(d, d->zona);
 			aplicar(d, true);
-		} else if (d->n == 2 || d->n == 3) {
-			girar(d);
 		} else {
-			d->rx = d->ry = 0.5f;
+			d->rx = d->n == 3 ? 0.58f : 0.5f;
+			d->ry = 0.5f;
 			ajustar_proporciones(d, d->zona);
 			aplicar(d, true);
 		}
@@ -1746,10 +1703,10 @@ nel_reparto_json(FILE *f)
 		nc += out && (repartible(v, ws, out)
 			|| (v->workspace == ws && ((suya && suya->out == out) || v->nel_div.min_boton)));
 	}
-	/* empieza_vertical: pantalla en vertical → la 1.ª pulsación es «arriba y abajo» (el botón en reposo lo dibuja) */
+	/* empieza_vertical: siempre false (ya no hay «arriba y abajo»; se deja para las barras de antes) */
 	fprintf(f, ", \"division\": {\"n\": %d, \"vertical\": %s, \"empieza_vertical\": %s, \"repartibles\": %d, "
 		"\"aviso_n\": %d, \"aviso\": \"",
-		d && !d->mosaico ? d->n : 0, d && d->n && !d->mosaico && d->vert ? "true" : "false", empieza_vertical(server) ? "true" : "false",
+		d && !d->mosaico ? d->n : 0, d && d->n && !d->mosaico && d->vert ? "true" : "false", "false",
 		nc, R.aviso_n);
 	for (const char *s = R.aviso; *s; s++) {
 		if (*s == '"' || *s == '\\') {
