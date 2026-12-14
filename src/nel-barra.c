@@ -30,6 +30,7 @@
 #include "labwc.h"
 #include "layers.h"
 #include "nel-anim.h"
+#include "nel-areas.h"
 #include "nel-barra.h"
 #include "node.h"
 #include "view.h"
@@ -136,7 +137,13 @@ nel_barra_caja_dock(struct output *output, struct wlr_box *caja)
 		if (!wlr_scene_node_coords(nodo, &lx, &ly)) {
 			continue;
 		}
-		*caja = (struct wlr_box){ lx, ly, (int)ls->current.actual_width, (int)ls->current.actual_height };
+		/* waybar se ensancha (y dibuja hacia la derecha) si no le cabe todo en la caja que se le dio: la barra que se
+		 * ve es su superficie */
+		int ancho = ls->surface->current.width > (int)ls->current.actual_width
+			? ls->surface->current.width : (int)ls->current.actual_width;
+		int alto = ls->surface->current.height > (int)ls->current.actual_height
+			? ls->surface->current.height : (int)ls->current.actual_height;
+		*caja = (struct wlr_box){ lx, ly, ancho, alto };
 		return caja->width > 0 && caja->height > 0;
 	}
 	return false;
@@ -190,10 +197,26 @@ isla_sobre_barra(struct output *output)
 	}
 }
 
+/* si la barra de abajo cambió de tamaño o de sitio, el estado lo publica (el menú de «Dividir pantalla» se
+ * coloca encima del botón). También en cada commit de una capa: waybar se ensancha cambiando solo su
+ * superficie, sin pedir otro tamaño (y entonces labwc no vuelve a colocar las capas) */
+void
+nel_barra_capa_commit(struct output *output)
+{
+	static struct wlr_box antes;
+	struct wlr_box caja;
+	if (output && nel_barra_caja_dock(output, &caja) && !wlr_box_equal(&caja, &antes)) {
+		antes = caja;
+		nel_areas_publicar(output->server);
+	}
+}
+
 void
 nel_barra_tras_colocar(struct output *output)
 {
 	isla_sobre_barra(output);
+
+	nel_barra_capa_commit(output);
 
 	/* layers_arrange acaba de poner la barra en su sitio (desplazamiento 0) */
 	int d = output->nel_barra.desplaz;

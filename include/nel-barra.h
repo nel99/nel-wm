@@ -20,6 +20,7 @@ void nel_barra_tras_colocar(struct output *output);
 struct wlr_box;
 /* Rectangle of the dock (bottom waybar) in layout coordinates: minimize animates towards it */
 bool nel_barra_caja_dock(struct output *output, struct wlr_box *caja);
+void nel_barra_capa_commit(struct output *output);
 /* Movimiento del puntero: borde inferior (250 ms) y salida de la barra (500 ms) */
 void nel_barra_movimiento(struct server *server);
 /*

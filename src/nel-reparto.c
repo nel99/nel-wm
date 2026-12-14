@@ -24,7 +24,9 @@
 #include <scenefx/types/fx/clipped_region.h>
 #include <scenefx/types/wlr_scene.h>
 #include <wlr/util/log.h>
+#include <wlr/types/wlr_output_layout.h>
 #include "config/rcxml.h"
+#include "nel-barra.h"
 #include "desktop-entry.h"
 #include "input/cursor.h"
 #include "labwc.h"
@@ -1409,7 +1411,9 @@ nel_reparto_json(FILE *f)
 	int nc = 0;
 	struct view *v;
 	wl_list_for_each(v, &server->views, link) {
-		nc += out && (repartible(v, ws, out) || v->nel_div.en);
+		/* también las que el reparto minimizó: siguen abiertas y vuelven al cambiar de reparto */
+		nc += out && (repartible(v, ws, out)
+			|| (v->workspace == ws && (v->nel_div.en || v->nel_div.min_boton)));
 	}
 	/* empieza_vertical: pantalla en vertical → la 1.ª pulsación es «arriba y abajo» (el botón en reposo lo dibuja) */
 	fprintf(f, ", \"division\": {\"n\": %d, \"vertical\": %s, \"empieza_vertical\": %s, \"repartibles\": %d, "
@@ -1424,7 +1428,17 @@ nel_reparto_json(FILE *f)
 			fputc(*s, f);
 		}
 	}
-	fputs("\"}", f);
+	fputc('"', f);
+	/* la barra de abajo (para colocar el menú del botón encima): distancia de su borde derecho al de la pantalla
+	 * y de su borde de arriba al de abajo de la pantalla */
+	struct wlr_box b;
+	if (out && output_is_usable(out) && nel_barra_caja_dock(out, &b)) {
+		struct wlr_box o;
+		wlr_output_layout_get_box(server->output_layout, out->wlr_output, &o);
+		fprintf(f, ", \"barra\": {\"derecha\": %d, \"abajo\": %d}",
+			o.x + o.width - (b.x + b.width), o.y + o.height - b.y);
+	}
+	fputc('}', f);
 }
 
 void
