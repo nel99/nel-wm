@@ -22,7 +22,9 @@ void nel_reparto_subida(struct view *view);
 bool nel_reparto_movimiento(struct server *server);
 bool nel_reparto_boton(struct server *server, uint32_t boton, bool pulsado, uint32_t msec);
 /* interactive_finish(): la ventana repartida que el usuario arrastra o redimensiona sale del reparto */
-void nel_reparto_arrastrada(struct view *view);
+void nel_reparto_arrastrada(struct view *view);	/* redimensionada a mano: sale del reparto */
+bool nel_reparto_soltar(struct view *view);	/* al soltar un arrastre: true = cambiada/entró (no pegar al borde) */
+void nel_reparto_tras_mover(struct view *view);	/* movida sin destino: vuelve a su hueco */
 void nel_reparto_view_destroy(struct view *view);
 /* ¿Hay reparto en ese escritorio? (los modos lo respetan) */
 bool nel_reparto_activo(struct workspace *ws);

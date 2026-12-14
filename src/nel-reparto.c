@@ -21,8 +21,11 @@
 #include <string.h>
 #include <time.h>
 #include <linux/input-event-codes.h>
+#include <scenefx/types/fx/clipped_region.h>
 #include <scenefx/types/wlr_scene.h>
 #include <wlr/util/log.h>
+#include "config/rcxml.h"
+#include "desktop-entry.h"
 #include "input/cursor.h"
 #include "labwc.h"
 #include "nel-anim.h"
@@ -81,6 +84,12 @@ static struct {
 	uint32_t ult_msec;
 	struct division *ult_d;
 	int ult_k;
+	/* arrastrar una ventana sobre el reparto: hueco de destino (contorno negro de 3 px) */
+	struct division *dest_d;
+	int dest_i;
+	struct wlr_scene_rect *marco;
+	struct view *enfocar;		/* la que pasa a flotar: foco en cuanto acabe el arrastre */
+	struct wl_event_source *idle_foco;
 	char aviso[320];
 	int aviso_n;
 } R;
@@ -327,28 +336,6 @@ limites(struct division *d, struct wlr_box z, int eje, float *lo, float *hi)
 	return *lo <= *hi;
 }
 
-/* la otra dimensión (la que no reparte ninguna línea): cada ventana cabe entera */
-static bool
-cabe_todo(struct division *d, struct wlr_box z)
-{
-	float lo, hi;
-	if (!limites(d, z, 0, &lo, &hi)) {
-		return false;
-	}
-	if (d->n >= 3 && !limites(d, z, 1, &lo, &hi)) {
-		return false;
-	}
-	for (int i = 0; i < d->n; i++) {
-		int mw, mh;
-		minimo_visible(d->v[i], &mw, &mh);
-		struct wlr_box s = slot(d, z, i);
-		if (d->n == 2 && ((d->vert && mw > s.width) || (!d->vert && mh > s.height))) {
-			return false;
-		}
-	}
-	return true;
-}
-
 static void
 ajustar_proporciones(struct division *d, struct wlr_box z)
 {
@@ -359,6 +346,30 @@ ajustar_proporciones(struct division *d, struct wlr_box z)
 	if (d->n >= 3 && limites(d, z, 1, &lo, &hi)) {
 		d->ry = clampf(d->ry, lo, hi);
 	}
+}
+
+/* con las proporciones ya ajustadas a los mínimos, ¿cada ventana cabe entera en su hueco (en los dos ejes)? */
+static bool
+cabe_todo(struct division *d, struct wlr_box z)
+{
+	float lo, hi;
+	if (!limites(d, z, 0, &lo, &hi) || (d->n >= 3 && !limites(d, z, 1, &lo, &hi))) {
+		return false;
+	}
+	struct division c = *d;
+	ajustar_proporciones(&c, z);
+	for (int i = 0; i < c.n; i++) {
+		if (!c.v[i]) {
+			continue;
+		}
+		int mw, mh;
+		minimo_visible(c.v[i], &mw, &mh);
+		struct wlr_box s = slot(&c, z, i);
+		if (mw > s.width || mh > s.height) {
+			return false;
+		}
+	}
+	return true;
 }
 
 /* ---------------------------------------------------------------- asas */
@@ -429,9 +440,14 @@ crear_asas(struct division *d)
 	d->punto = wlr_scene_rect_create(d->arbol, 18, 18, negro);
 }
 
+static void marcar_destino(struct division *d, int i);
+
 static void
 quitar_asas(struct division *d)
 {
+	if (R.dest_d == d) {
+		marcar_destino(NULL, -1);
+	}
 	if (d->arbol) {
 		wlr_scene_node_destroy(&d->arbol->node);
 		d->arbol = NULL;
@@ -520,21 +536,25 @@ aplicar(struct division *d, bool animar)
 
 /* repartidas abajo del todo en su escritorio (las flotantes, encima) y las asas justo encima de ellas */
 static void
-apilar(struct division *d)
+apilar(struct division *d, struct view *preferida)
 {
 	if (!d->n || !d->arbol) {
 		return;
 	}
+	/* la que se baja la primera queda la de más arriba de las repartidas: la que se acaba de subir (o se arrastra) */
 	struct view *arriba = NULL;
+	if (preferida && preferida->nel_div.en && preferida->scene_tree) {
+		wlr_scene_node_lower_to_bottom(&preferida->scene_tree->node);
+		arriba = preferida;
+	}
 	for (int i = d->n - 1; i >= 0; i--) {
-		if (d->v[i] && d->v[i]->scene_tree) {
+		if (d->v[i] && d->v[i] != preferida && d->v[i]->scene_tree) {
 			wlr_scene_node_lower_to_bottom(&d->v[i]->scene_tree->node);
 			if (!arriba) {
 				arriba = d->v[i];
 			}
 		}
 	}
-	/* la que se bajó la primera es la de más arriba de las repartidas */
 	if (arriba) {
 		wlr_scene_node_place_above(&d->arbol->node, &arriba->scene_tree->node);
 	}
@@ -550,7 +570,7 @@ nel_reparto_subida(struct view *view)
 	if (root && root->nel_div.en) {
 		struct division *d = div_de(root->workspace, false);
 		if (d) {
-			apilar(d);
+			apilar(d, root);
 		}
 	}
 }
@@ -589,7 +609,7 @@ salir(struct view *v, bool animar)
 		return;
 	}
 	v->nel_div.en = false;
-	if (v->fullscreen || v->maximized != VIEW_AXIS_NONE) {
+	if (v->fullscreen || v->maximized != VIEW_AXIS_NONE || view_is_tiled(v)) {
 		v->natural_geometry = v->nel_div.antes;	/* al restaurarla, a su sitio de antes */
 		return;
 	}
@@ -633,7 +653,11 @@ deshacer(struct division *d, bool animar, const char *texto)
 		texto = volvieron ? "Cada ventana vuelve a su sitio, y las que se minimizaron reaparecen."
 			: "Cada ventana vuelve a su sitio y tamaño de antes.";
 	}
-	avisar(texto);
+	if (*texto) {
+		avisar(texto);
+	} else {
+		nel_areas_cambio(R.server);
+	}
 	nel_modos_cambio(R.server);
 }
 
@@ -651,6 +675,40 @@ ordenar_y(const void *a, const void *b)
 	return p->pending.y - q->pending.y;
 }
 
+/* cuatro: cada ventana al cuadrante más cercano a su centro (la permutación con menos distancia total) */
+static void
+cuadrantes(struct view *use[4], struct wlr_box z)
+{
+	static const int P[24][4] = {
+		{0,1,2,3},{0,1,3,2},{0,2,1,3},{0,2,3,1},{0,3,1,2},{0,3,2,1},{1,0,2,3},{1,0,3,2},
+		{1,2,0,3},{1,2,3,0},{1,3,0,2},{1,3,2,0},{2,0,1,3},{2,0,3,1},{2,1,0,3},{2,1,3,0},
+		{2,3,0,1},{2,3,1,0},{3,0,1,2},{3,0,2,1},{3,1,0,2},{3,1,2,0},{3,2,0,1},{3,2,1,0},
+	};
+	double cx[4], cy[4], mejor = -1;
+	int elegida = 0;
+	for (int i = 0; i < 4; i++) {
+		cx[i] = use[i]->pending.x + use[i]->pending.width / 2.0;
+		cy[i] = use[i]->pending.y + use[i]->pending.height / 2.0;
+	}
+	for (int p = 0; p < 24; p++) {
+		double total = 0;
+		for (int q = 0; q < 4; q++) {	/* cuadrante q (0 arriba-izq, 1 arriba-der, 2 abajo-izq, 3 abajo-der) */
+			double qx = z.x + z.width * (q % 2 ? 0.75 : 0.25), qy = z.y + z.height * (q / 2 ? 0.75 : 0.25);
+			int v = P[p][q];
+			total += (cx[v] - qx) * (cx[v] - qx) + (cy[v] - qy) * (cy[v] - qy);
+		}
+		if (mejor < 0 || total < mejor) {
+			mejor = total;
+			elegida = p;
+		}
+	}
+	struct view *t[4];
+	for (int q = 0; q < 4; q++) {
+		t[q] = use[P[elegida][q]];
+	}
+	memcpy(use, t, sizeof(t));
+}
+
 static void
 dividir(struct server *server, int n, bool vert)
 {
@@ -664,7 +722,7 @@ dividir(struct server *server, int n, bool vert)
 		return;
 	}
 	if (d->n) {
-		deshacer(d, false, NULL);
+		deshacer(d, false, "");
 	}
 	/* candidatas, de la más reciente a la más antigua (server->views va de delante atrás) */
 	struct view *c[64];
@@ -696,12 +754,7 @@ dividir(struct server *server, int n, bool vert)
 	} else if (n == 3) {
 		qsort(use + 1, 2, sizeof(*use), vert ? ordenar_x : ordenar_y);
 	} else {
-		qsort(use, 4, sizeof(*use), ordenar_x);
-		qsort(use, 2, sizeof(*use), ordenar_y);
-		qsort(use + 2, 2, sizeof(*use), ordenar_y);
-		struct view *t = use[1];	/* [i0 izq-arriba, i1 izq-abajo, d-arriba, d-abajo] → rejilla por filas */
-		use[1] = use[2];
-		use[2] = t;
+		cuadrantes(use, output_usable_area_in_layout_coords(out));
 	}
 	memset(d->v, 0, sizeof(d->v));
 	d->n = n;
@@ -715,9 +768,11 @@ dividir(struct server *server, int n, bool vert)
 		d->n = 0;
 		memset(d->v, 0, sizeof(d->v));
 		avisar("Estas ventanas no caben juntas en la pantalla: alguna no se puede hacer tan pequeña.");
+		wlr_log(WLR_INFO, "nel-reparto: no caben %d", n);
 		return;
 	}
 	ajustar_proporciones(d, z);
+	wlr_log(WLR_INFO, "nel-reparto: dividir en %d (%s), %d candidatas", n, vert ? "arriba y abajo" : "lado a lado", nc);
 	for (int i = 0; i < n; i++) {
 		entrar(d, i, use[i]);
 	}
@@ -728,7 +783,7 @@ dividir(struct server *server, int n, bool vert)
 	}
 	crear_asas(d);
 	aplicar(d, true);
-	apilar(d);
+	apilar(d, NULL);
 	char t[320];
 	const char *ex = nc > n ? " Las demás quedan minimizadas en la barra y vuelven al deshacer." : "";
 	snprintf(t, sizeof(t), "%s%s",
@@ -808,18 +863,20 @@ nel_reparto_orden(struct server *server, const char *args)
 			struct output *out = output_nearest_to_cursor(server);
 			struct view *v;
 			wl_list_for_each(v, &server->views, link) {
-				nc += repartible(v, ws, out);
+				nc += out && repartible(v, ws, out);
 			}
-			/* fase 1: solo dos (las que sobran se minimizan) */
-			dividir(server, nc < 2 ? 2 : 2, primero);
+			/* 2, 3 o 4 (con más, las cuatro más recientes y las demás a la barra) */
+			dividir(server, nc < 2 ? 2 : nc > 4 ? 4 : nc, primero);
 		}
 		return;
 	}
+	/* reparto elegido (menú del botón, fase 3): «2h» «2v» «3h» «3v» «4» */
 	int n = args[0] - '0';
-	if (n == 2) {
-		dividir(server, 2, args[1] == 'v');
-	} else if (n == 3 || n == 4) {
-		avisar("Tres y cuatro ventanas llegan en la próxima fase.");
+	if (n >= 2 && n <= 4) {
+		if (hay) {
+			deshacer(d, false, "");
+		}
+		dividir(server, n, n < 4 && args[1] == 'v');
 	}
 }
 
@@ -858,7 +915,7 @@ revisar(void *data)
 		for (int i = 0; i < d->n; i++) {
 			v = d->v[i];
 			if (v && (!v->mapped || v->minimized || v->fullscreen || v->maximized != VIEW_AXIS_NONE
-					|| v->workspace != d->ws)) {
+					|| view_is_tiled(v) || v->workspace != d->ws)) {
 				salir(v, false);
 				d->v[i] = NULL;
 			}
@@ -867,17 +924,28 @@ revisar(void *data)
 		if (quedan < d->n) {
 			cambio = true;
 			if (quedan < 2) {
-				for (int i = 0; i < d->n; i++) {
-					if (d->v[i]) {
-						salir(d->v[i], true);
-						d->v[i] = NULL;
-					}
-				}
-				d->n = 0;
-				quitar_asas(d);
-				avisar("Solo queda una ventana: vuelve a su tamaño de antes.");
-				nel_modos_cambio(R.server);
+				/* la que queda, a su tamaño de antes; las que minimizó el botón, otra vez a la vista */
+				deshacer(d, true, "Solo queda una ventana: vuelve a su tamaño de antes.");
+				continue;
 			}
+			/* de 4 a 3 y de 3 a 2: las que quedan, en el mismo orden (con 3, la primera es la grande) */
+			int j = 0;
+			for (int i = 0; i < d->n; i++) {
+				if (d->v[i]) {
+					d->v[j++] = d->v[i];
+				}
+			}
+			for (int i = j; i < 4; i++) {
+				d->v[i] = NULL;
+			}
+			d->n = quedan;
+			d->rx = quedan == 3 ? 0.58f : 0.5f;
+			d->ry = 0.5f;
+			ajustar_proporciones(d, zona_de(d));
+			wlr_log(WLR_INFO, "nel-reparto: quedan %d", quedan);
+			aplicar(d, true);
+			apilar(d, NULL);
+			avisar(quedan == 3 ? "Quedan tres: una grande y dos pequeñas." : "Quedan dos: mitad y mitad.");
 			continue;
 		}
 		/* la zona cambió (barras, resolución, giro): a la nueva */
@@ -907,6 +975,9 @@ nel_reparto_view_destroy(struct view *view)
 	if (!R.server) {
 		return;
 	}
+	if (R.enfocar == view) {
+		R.enfocar = NULL;
+	}
 	for (int k = 0; k < MAX_DIV; k++) {
 		for (int i = 0; i < 4; i++) {
 			if (R.d[k].v[i] == view) {
@@ -917,6 +988,7 @@ nel_reparto_view_destroy(struct view *view)
 	}
 }
 
+/* una repartida redimensionada a mano sale del reparto donde la deja el usuario (no vuelve a su sitio de antes) */
 void
 nel_reparto_arrastrada(struct view *view)
 {
@@ -927,7 +999,6 @@ nel_reparto_arrastrada(struct view *view)
 	if (!d) {
 		return;
 	}
-	/* sale del reparto donde la deja el usuario (no vuelve a su sitio de antes) */
 	view->nel_div.en = false;
 	for (int i = 0; i < d->n; i++) {
 		if (d->v[i] == view) {
@@ -935,6 +1006,196 @@ nel_reparto_arrastrada(struct view *view)
 		}
 	}
 	nel_reparto_cambio(R.server);
+}
+
+/* ---------------------------------------------------------------- arrastrar ventanas sobre el reparto */
+static const char *
+nombre_de(struct view *v)
+{
+	const char *app = view_get_string_prop(v, "app_id");
+#if HAVE_LIBSFDO
+	const char *n = app && *app ? desktop_entry_name_lookup(R.server, app) : NULL;
+	if (n && *n) {
+		return n;
+	}
+#endif
+	const char *t = view_get_string_prop(v, "title");
+	return t && *t ? t : app && *app ? app : "La ventana";
+}
+
+/*
+ * Hueco de destino bajo el puntero al arrastrar «view»: si es repartida, el hueco entero de otra; si flota,
+ * solo la barra de título de una repartida (así moverla por encima no cambia nada por accidente).
+ */
+static int
+destino_en(struct division *d, struct view *view, double x, double y)
+{
+	if (!d || !d->n || !d->arbol) {
+		return -1;
+	}
+	bool dentro = view->nel_div.en;
+	if (!dentro && (view->workspace != d->ws || view->fullscreen || view_is_always_on_top(view)
+			|| view->visible_on_all_workspaces || view_get_root(view) != view
+			|| view_contains_window_type(view, NET_WM_WINDOW_TYPE_DIALOG))) {
+		return -1;
+	}
+	for (int i = 0; i < d->n; i++) {
+		if (!d->v[i] || d->v[i] == view) {
+			continue;
+		}
+		struct wlr_box s = slot(d, d->zona, i);
+		if (!dentro) {
+			struct border b = ssd_thickness(d->v[i]);
+			s.height = b.top > 0 ? b.top : 46;
+		}
+		if (wlr_box_contains_point(&s, x, y)) {
+			return i;
+		}
+	}
+	return -1;
+}
+
+/* contorno negro de 3 px alrededor del hueco de destino (con las esquinas de las ventanas) */
+static void
+marcar_destino(struct division *d, int i)
+{
+	if (!d || i < 0 || !d->arbol) {
+		d = NULL;
+		i = -1;
+	}
+	if (R.dest_d == d && R.dest_i == i) {
+		return;
+	}
+	if (R.marco) {
+		wlr_scene_node_destroy(&R.marco->node);
+		R.marco = NULL;
+	}
+	R.dest_d = d;
+	R.dest_i = i;
+	if (!d) {
+		return;
+	}
+	static const float negro[4] = { 0, 0, 0, 0.99f };	/* 0.99: ver crear_asas */
+	struct wlr_box s = slot(d, d->zona, i);
+	int r = rc.corner_radius > 0 ? rc.corner_radius : 0, g = 3;
+	R.marco = wlr_scene_rect_create(d->arbol, s.width + 2 * g, s.height + 2 * g, negro);
+	wlr_scene_node_set_position(&R.marco->node, s.x - g, s.y - g);
+	if (r) {
+		wlr_scene_rect_set_corner_radius(R.marco, r + g, CORNER_LOCATION_ALL);
+	}
+	wlr_scene_rect_set_clipped_region(R.marco, (struct clipped_region){
+		.corner_radius = r, .corners = r ? CORNER_LOCATION_ALL : CORNER_LOCATION_NONE,
+		.area = { g, g, s.width, s.height },
+	});
+	wlr_scene_node_lower_to_bottom(&R.marco->node);	/* debajo de las asas */
+}
+
+static int
+indice_de(struct division *d, struct view *v)
+{
+	for (int i = 0; i < d->n; i++) {
+		if (d->v[i] == v) {
+			return i;
+		}
+	}
+	return -1;
+}
+
+static void
+enfocar_luego(void *data)
+{
+	(void)data;
+	R.idle_foco = NULL;
+	struct view *v = R.enfocar;
+	R.enfocar = NULL;
+	if (v && v->mapped && !v->minimized) {
+		desktop_focus_view(v, /* raise */ true);
+	}
+}
+
+bool
+nel_reparto_soltar(struct view *view)
+{
+	if (!R.server) {
+		return false;
+	}
+	struct division *d = R.dest_d;
+	int i = R.dest_i;
+	marcar_destino(NULL, -1);
+	if (!d || !d->n || i < 0 || i >= d->n || !d->v[i] || d->v[i] == view) {
+		return false;
+	}
+	struct view *t = d->v[i];
+	struct wlr_box z = zona_de(d);
+	if (view->nel_div.en) {
+		/* entre repartidas: se cambian de sitio */
+		int j = indice_de(d, view);
+		if (j < 0) {
+			return false;
+		}
+		d->v[i] = view;
+		d->v[j] = t;
+		if (!cabe_todo(d, z)) {
+			d->v[i] = t;
+			d->v[j] = view;
+			avisar("Así no caben: alguna ventana no se puede hacer tan pequeña.");
+			aplicar(d, true);
+			apilar(d, view);
+			return true;
+		}
+		ajustar_proporciones(d, z);
+		wlr_log(WLR_INFO, "nel-reparto: cambiadas de sitio %d y %d", i, j);
+		aplicar(d, true);
+		apilar(d, view);
+		avisar("Cambiadas de sitio.");
+		return true;
+	}
+	/* una flotante entra en el hueco; la que estaba pasa a flotar encima, a su sitio de antes de dividir */
+	d->v[i] = view;
+	if (!cabe_todo(d, z)) {
+		d->v[i] = t;
+		avisar("Esa ventana no cabe en ese hueco: no se puede hacer tan pequeña.");
+		return false;
+	}
+	entrar(d, i, view);
+	/* su sitio de antes = donde estaba al empezar a arrastrarla, no donde se soltó */
+	if (!view->nel_div.maxi && !wlr_box_empty(&R.server->grab_box)) {
+		view->nel_div.antes.x = R.server->grab_box.x;
+		view->nel_div.antes.y = R.server->grab_box.y;
+	}
+	salir(t, true);
+	ajustar_proporciones(d, z);
+	wlr_log(WLR_INFO, "nel-reparto: entra una flotante en el hueco %d", i);
+	aplicar(d, true);
+	apilar(d, NULL);
+	/* foco a la que pasa a flotar, después de que labwc acabe con el soltar (si no, se lo queda la arrastrada) */
+	R.enfocar = t;
+	if (!R.idle_foco) {
+		R.idle_foco = wl_event_loop_add_idle(R.server->wl_event_loop, enfocar_luego, NULL);
+	}
+	char txt[320];
+	snprintf(txt, sizeof(txt), "%s entra en el reparto y %s pasa a flotar encima.", nombre_de(view), nombre_de(t));
+	avisar(txt);
+	nel_modos_cambio(R.server);
+	return true;
+}
+
+/* una repartida que se movió sin soltarla sobre otra vuelve a su hueco (salvo si se pegó a un borde o se maximizó) */
+void
+nel_reparto_tras_mover(struct view *view)
+{
+	if (!R.server || !view->nel_div.en) {
+		return;
+	}
+	if (view->maximized != VIEW_AXIS_NONE || view_is_tiled(view)) {
+		nel_reparto_cambio(R.server);	/* revisar la saca */
+		return;
+	}
+	struct division *d = div_de(view->workspace, false);
+	if (d && d->n) {
+		aplicar(d, true);
+		apilar(d, view);
+	}
 }
 
 void
@@ -1035,6 +1296,19 @@ nel_reparto_movimiento(struct server *server)
 		arrastrar_a(x, y);
 		cursor_set(seat, cursor_de(R.arr_d, R.arr));
 		return true;
+	}
+	if (server->input_mode == LAB_INPUT_STATE_MOVE && server->grabbed_view) {
+		/* arrastrando una ventana: el hueco de destino se marca; la repartida va por encima de las asas */
+		struct view *g = server->grabbed_view;
+		struct division *d = div_de(server->workspaces.current, false);
+		if (g->nel_div.en && d && d->arbol && g->scene_tree
+				&& g->scene_tree->node.parent == d->arbol->node.parent) {
+			wlr_scene_node_place_above(&g->scene_tree->node, &d->arbol->node);
+		}
+		int i = d && d->n ? destino_en(d, g, x, y) : -1;
+		marcar_destino(i >= 0 ? d : NULL, i);
+	} else if (R.marco) {
+		marcar_destino(NULL, -1);	/* arrastre cancelado */
 	}
 	if (server->input_mode != LAB_INPUT_STATE_PASSTHROUGH || seat->pressed.surface) {
 		if (R.sobre_d) {

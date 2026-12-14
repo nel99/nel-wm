@@ -264,14 +264,17 @@ interactive_finish(struct view *view)
 	}
 
 	if (view->server->input_mode == LAB_INPUT_STATE_MOVE) {
-		if (!snap_to_region(view)) {
-			snap_to_edge(view);
+		/* Nel WM, «Dividir pantalla»: soltada sobre una repartida → se cambian o entra en el reparto */
+		if (!nel_reparto_soltar(view)) {
+			if (!snap_to_region(view)) {
+				snap_to_edge(view);
+			}
+			nel_reparto_tras_mover(view);	/* repartida sin destino: vuelve a su hueco */
 		}
 		nel_modos_arrastrada(view);	/* Nel WM: se queda donde la deja el usuario */
 	}
-	/* Nel WM: una repartida movida o redimensionada a mano sale del reparto */
-	if (view->server->input_mode == LAB_INPUT_STATE_MOVE
-			|| view->server->input_mode == LAB_INPUT_STATE_RESIZE) {
+	/* Nel WM: una repartida redimensionada a mano sale del reparto */
+	if (view->server->input_mode == LAB_INPUT_STATE_RESIZE) {
 		nel_reparto_arrastrada(view);
 	}
 
