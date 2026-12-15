@@ -13,6 +13,7 @@
 #include "foreign-toplevel.h"
 #include "input/keyboard.h"
 #include "labwc.h"
+#include "nel-avisos.h"
 #include "nel-pantalla.h"
 #include "menu/menu.h"
 #include "osd.h"
@@ -1571,13 +1572,17 @@ view_is_always_on_top(struct view *view)
 {
 	assert(view);
 	return view->scene_tree->node.parent ==
-		view->server->view_tree_always_on_top;
+		view->server->view_tree_always_on_top
+		|| nel_aviso_en_arbol(view);	/* Nel WM: autenticación, siempre encima */
 }
 
 void
 view_toggle_always_on_top(struct view *view)
 {
 	assert(view);
+	if (nel_aviso_en_arbol(view)) {
+		return;
+	}
 	if (view_is_always_on_top(view)) {
 		view->workspace = view->server->workspaces.current;
 		wlr_scene_node_reparent(&view->scene_tree->node,
@@ -1600,6 +1605,9 @@ void
 view_toggle_always_on_bottom(struct view *view)
 {
 	assert(view);
+	if (nel_aviso_en_arbol(view)) {
+		return;
+	}
 	if (view_is_always_on_bottom(view)) {
 		view->workspace = view->server->workspaces.current;
 		wlr_scene_node_reparent(&view->scene_tree->node,
@@ -1625,6 +1633,9 @@ view_move_to_workspace(struct view *view, struct workspace *workspace)
 	assert(workspace);
 	if (view->workspace != workspace) {
 		view->workspace = workspace;
+		if (nel_aviso_en_arbol(view)) {	/* Nel WM: sigue encima, en todas */
+			return;
+		}
 		wlr_scene_node_reparent(&view->scene_tree->node,
 			workspace->tree);
 		nel_areas_cambio(view->server);

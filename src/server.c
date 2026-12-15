@@ -44,6 +44,7 @@
 #include "input/keyboard.h"
 #include <scenefx/render/fx_renderer/fx_renderer.h>
 #include "labwc.h"
+#include "nel-avisos.h"
 #include "nel-oscura.h"
 #include "nel-areas.h"
 #include "nel-barra.h"
@@ -599,6 +600,8 @@ server_init(struct server *server)
 	server->unmanaged_tree = wlr_scene_tree_create(&server->scene->tree);
 #endif
 	server->menu_tree = wlr_scene_tree_create(&server->scene->tree);
+	/* Nel WM: ventanas de autenticación encima de las capas (las de cada salida se ponen debajo de menu_tree) */
+	nel_avisos_init(server);
 
 	/* Nel WM: blur (parámetros + apagado automático por batería/GPU) */
 	nel_blur_init(server);
