@@ -318,6 +318,8 @@ struct server {
 #endif
 	/* Tree for built in menu */
 	struct wlr_scene_tree *menu_tree;
+	/* Nel WM: ventanas de autenticación (gcr-prompter, polkit) encima de las capas */
+	struct wlr_scene_tree *nel_avisos_tree;
 
 	/* Workspaces */
 	struct {
@@ -519,6 +521,9 @@ void seat_pointer_end_grab(struct seat *seat, struct wlr_surface *surface);
 void seat_focus_lock_surface(struct seat *seat, struct wlr_surface *surface);
 
 void seat_set_focus_layer(struct seat *seat, struct wlr_layer_surface_v1 *layer);
+
+/* Nel WM: el teclado a una ventana de autenticación aunque una capa lo tenga en exclusiva (ver nel-avisos.h) */
+void seat_focus_aviso(struct seat *seat, struct wlr_surface *surface);
 void seat_set_pressed(struct seat *seat, struct cursor_context *ctx);
 void seat_reset_pressed(struct seat *seat);
 void seat_output_layout_changed(struct seat *seat);

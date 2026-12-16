@@ -5,6 +5,7 @@
 #include "common/surface-helpers.h"
 #include "dnd.h"
 #include "labwc.h"
+#include "nel-avisos.h"
 #include "nel-pantalla.h"
 #include "layers.h"
 #include "node.h"
@@ -84,7 +85,11 @@ desktop_focus_view(struct view *view, bool raise)
 	 */
 	struct seat *seat = &view->server->seat;
 	if (view->surface != seat->seat->keyboard_state.focused_surface) {
-		seat_focus_surface(seat, view->surface);
+		if (nel_aviso_en_arbol(view)) {
+			nel_aviso_enfocar(view);	/* Nel WM: también con una capa exclusiva */
+		} else {
+			seat_focus_surface(seat, view->surface);
+		}
 	}
 
 	if (raise) {

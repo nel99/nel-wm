@@ -5,6 +5,7 @@
 #include "common/list.h"
 #include "foreign-toplevel.h"
 #include "labwc.h"
+#include "nel-avisos.h"
 #include "nel-areas.h"
 #include "nel-anim.h"
 #include "view.h"
@@ -31,6 +32,7 @@ view_impl_move_to_back(struct view *view)
 void
 view_impl_map(struct view *view)
 {
+	nel_aviso_al_mapear(view);	/* Nel WM: autenticación encima de las capas */
 	desktop_focus_view(view, /*raise*/ true);
 	view_update_title(view);
 	view_update_app_id(view);
@@ -77,6 +79,7 @@ view_impl_unmap(struct view *view)
 	if (view == server->active_view) {
 		desktop_focus_topmost_view(server);
 	}
+	nel_aviso_al_desmapear(view);	/* Nel WM: el teclado vuelve a la capa exclusiva */
 	if (view == server->last_raised_view) {
 		server->last_raised_view = NULL;
 	}

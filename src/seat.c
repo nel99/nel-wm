@@ -746,6 +746,17 @@ seat_focus_lock_surface(struct seat *seat, struct wlr_surface *surface)
 }
 
 void
+seat_focus_aviso(struct seat *seat, struct wlr_surface *surface)
+{
+	/* (la capa exclusiva sigue en seat->focused_layer: al cerrar el aviso vuelve a ella) */
+	if (seat->server->input_mode != LAB_INPUT_STATE_PASSTHROUGH) {
+		return;
+	}
+	seat_focus(seat, surface, /*replace_exclusive_layer*/ true,
+		/*is_lock_surface*/ false);
+}
+
+void
 seat_set_focus_layer(struct seat *seat, struct wlr_layer_surface_v1 *layer)
 {
 	if (!layer) {
