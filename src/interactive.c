@@ -2,6 +2,7 @@
 #include <assert.h>
 #include "nel-modos.h"
 #include "nel-reparto.h"
+#include "nel-bandeja.h"
 #include "edges.h"
 #include "input/keyboard.h"
 #include "labwc.h"
@@ -263,6 +264,11 @@ interactive_finish(struct view *view)
 		return;
 	}
 
+	if (view->server->input_mode == LAB_INPUT_STATE_MOVE && nel_bandeja_soltar(view)) {
+		/* Nel WM: soltada en la bandeja de la isla → ya está en otro escritorio */
+		interactive_cancel(view);
+		return;
+	}
 	if (view->server->input_mode == LAB_INPUT_STATE_MOVE) {
 		/* Nel WM, «Dividir pantalla»: soltada sobre una repartida → se cambian o entra en el reparto */
 		if (!nel_reparto_soltar(view)) {
@@ -294,6 +300,7 @@ interactive_cancel(struct view *view)
 	}
 
 	overlay_hide(&view->server->seat);
+	nel_bandeja_cancelar();
 
 	resize_indicator_hide(view);
 

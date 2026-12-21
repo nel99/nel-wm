@@ -26,6 +26,7 @@
 #include "input/tablet-tool.h"
 #include "input/touch.h"
 #include "nel-barra.h"
+#include "nel-bandeja.h"
 #include "nel-vista.h"
 #include "labwc.h"
 #include "layers.h"
@@ -289,6 +290,7 @@ process_cursor_move(struct server *server, uint32_t time)
 
 	view_move(view, x, y);
 	overlay_update(&server->seat);
+	nel_bandeja_mover(server);	/* Nel WM: arrastrada hasta la isla → bandeja de escritorios */
 }
 
 static void
