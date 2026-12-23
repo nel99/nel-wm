@@ -12,6 +12,7 @@
 #include "output-state.h"
 #include "nel-stats.h"
 #include "nel-vista.h"
+#include "nel-fondo.h"
 #include "nel-anim.h"
 
 struct wlr_surface *
@@ -127,6 +128,7 @@ lab_wlr_scene_output_commit(struct wlr_scene_output *scene_output,
 		nel_stats_frame(wlr_output->name, nel_stats_now_ns() - nel_t0);
 		nel_anim_frame();
 		nel_vista_frame();
+		nel_fondo_frame();
 	}
 	/*
 	 * Handle case where the output state test for tearing succeeded,

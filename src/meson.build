@@ -18,6 +18,7 @@ labwc_sources = files(
   'nel-tactil-prueba.c',
   'nel-atajos.c',
   'nel-escala.c',
+  'nel-fondo.c',
   'nel-bloqueo.c',
   'nel-avisos.c',
   'nel-fundido.c',
