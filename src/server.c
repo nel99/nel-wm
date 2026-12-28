@@ -53,6 +53,7 @@
 #include "nel-fundido.h"
 #include "nel-anim.h"
 #include "nel-effects.h"
+#include "nel-puntero.h"
 #include "layers.h"
 #include "magnifier.h"
 #include "menu/menu.h"
@@ -773,6 +774,7 @@ server_start(struct server *server)
 	/* Nel WM: canal local de áreas de trabajo (necesita WAYLAND_DISPLAY) */
 	nel_areas_init(server);
 	nel_fondo_init(server);
+	nel_puntero_init(server);
 	nel_modos_init(server);
 	nel_reparto_init(server);
 	nel_atajos_init(server);
@@ -784,6 +786,7 @@ server_finish(struct server *server)
 {
 	nel_areas_fin();
 	nel_fondo_fin();
+	nel_puntero_fin();
 #if HAVE_XWAYLAND
 	xwayland_server_finish(server);
 #endif

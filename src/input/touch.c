@@ -11,6 +11,7 @@
 #include "config/mousebind.h"
 #include "action.h"
 #include "nel-reparto.h"
+#include "nel-puntero.h"
 
 /* Holds layout -> surface offsets to report motion events in relative coords */
 struct touch_point {
@@ -89,6 +90,7 @@ handle_touch_motion(struct wl_listener *listener, void *data)
 				if (touch_point_count == 1) {
 					wlr_cursor_warp_absolute(seat->cursor, &event->touch->base,
 						event->x, event->y);
+					nel_puntero_movido(seat->server);
 				}
 				wlr_seat_touch_notify_motion(seat->seat, event->time_msec,
 					event->touch_id, sx, sy);
@@ -161,6 +163,7 @@ handle_touch_down(struct wl_listener *listener, void *data)
 		if (touch_point_count == 1) {
 			wlr_cursor_warp_absolute(seat->cursor, &event->touch->base,
 				event->x, event->y);
+			nel_puntero_movido(seat->server);
 		}
 		wlr_seat_touch_notify_down(seat->seat, touch_point->surface,
 			event->time_msec, event->touch_id, sx, sy);
