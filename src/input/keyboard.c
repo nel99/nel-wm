@@ -15,6 +15,7 @@
 #include "nel-escala.h"
 #include "labwc.h"
 #include "nel-atajos.h"
+#include "nel-puntero.h"
 #include "menu/menu.h"
 #include "osd.h"
 #include "regions.h"
@@ -661,6 +662,12 @@ keyboard_key_notify(struct wl_listener *listener, void *data)
 
 	if (handled == LAB_KEY_HANDLED_TRUE_AND_VT_CHANGED) {
 		return;
+	}
+
+	/* Nel WM: se está escribiendo (nunca qué) */
+	if (!handled && event->state == WL_KEYBOARD_KEY_STATE_PRESSED
+			&& !is_modifier(keyboard->wlr_keyboard, event->keycode)) {
+		nel_puntero_tecla(seat->server);
 	}
 
 	if (handled) {

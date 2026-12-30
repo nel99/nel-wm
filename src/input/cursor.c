@@ -29,6 +29,7 @@
 #include "nel-bandeja.h"
 #include "nel-vista.h"
 #include "labwc.h"
+#include "nel-puntero.h"
 #include "layers.h"
 #include "menu/menu.h"
 #include "regions.h"
@@ -855,6 +856,7 @@ preprocess_cursor_motion(struct seat *seat, struct wlr_pointer *pointer,
 	 * without any input.
 	 */
 	wlr_cursor_move(seat->cursor, &pointer->base, dx, dy);
+	nel_puntero_movido(seat->server);
 	double sx, sy;
 	bool notify = cursor_process_motion(seat->server, time_msec, &sx, &sy);
 	if (notify) {
@@ -1285,6 +1287,7 @@ cursor_emulate_move(struct seat *seat, struct wlr_input_device *device,
 		dx, dy, dx, dy);
 
 	wlr_cursor_move(seat->cursor, device, dx, dy);
+	nel_puntero_movido(seat->server);
 	double sx, sy;
 	bool notify = cursor_process_motion(seat->server, time_msec, &sx, &sy);
 	if (notify) {
